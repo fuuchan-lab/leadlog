@@ -1844,14 +1844,14 @@ input[type='datetime-local'] {
 .ad-banner {
   margin-top: auto;
   min-height: 50px;
-  max-height: 100px;
+  max-height: 50px;
   text-align: center;
   overflow: hidden;
 }
 
 .ad-banner ins {
   display: block;
-  max-height: 100px;
+  max-height: 50px;
 }
 
 /* 下のナビゲーション（広告 + ボタン 5 つ）。広告は、表示される時だけ場所を取る */
