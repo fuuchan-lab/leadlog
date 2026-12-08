@@ -16,7 +16,10 @@ export const driveConfig = {
   clientId:
     (import.meta.env?.VITE_GOOGLE_CLIENT_ID as string | undefined) ||
     '942895331241-pjiplv9bi1but307aia3ansjp2d71ro0.apps.googleusercontent.com',
-  scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.profile',
+  // userinfo.email が無いと、ログインしたアカウントのメールアドレスを受け取れない
+  // （ログイン中の表示と、広告を出さない認定のアカウントの判定に使う）
+  scope:
+    'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email',
 }
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
