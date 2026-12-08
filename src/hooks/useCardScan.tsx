@@ -1,4 +1,4 @@
-import { Suspense, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { describeError } from '../errors.ts'
 import { isDesktop } from '../device.ts'
 import { useI18n } from '../i18n/useI18n.ts'
@@ -168,9 +168,21 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
             })
           : null
 
+  // 進み具合の表示が画面の外（下のメニューの裏など）にならないよう、出た時に見える所まで動かす
+  const progressRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (busy) progressRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [busy])
+
   const progress: ReactNode = progressText && (
-    <div className="progress" role="status">
-      <p className="muted">{progressText}</p>
+    <div className="progress" role="status" ref={progressRef}>
+      {/* 写真を読み込んでから、読み取った内容が出るまで、砂時計を出す（動いているのが分かるように） */}
+      <p className="banner banner-info loading-banner">
+        <span className="hourglass" aria-hidden="true">
+          ⏳
+        </span>
+        {progressText}
+      </p>
       {stage.kind === 'ocr' && <progress max={1} value={stage.progress.progress} />}
     </div>
   )
