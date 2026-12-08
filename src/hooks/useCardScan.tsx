@@ -84,6 +84,8 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
       const detected = findDocument(image)
       const { quad, found } = !detected.found && guide ? { quad: guide, found: false } : detected
       setStage({ kind: 'adjust', image, quad, found })
+      // 範囲を合わせている間に、読み取りの準備（モデルの読み込み）を済ませておく。AI で読む時は要らない
+      if (!(aiKey && navigator.onLine)) void ocr().then((m) => m.warmOcr())
     } catch (e) {
       console.error('[scan-load]', e)
       setStage({ kind: 'idle' })
@@ -97,8 +99,7 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     await new Promise((r) => setTimeout(r, 30))
     // AI が使える時（API キーがあり、ネットにつながっている）は AI で読み取る
     const useAi = Boolean(aiKey) && navigator.onLine
-    // 保存する写真はカラー、OCR には白黒の書類風画像を使う
-    let ocrCanvas: HTMLCanvasElement
+    // 保存する写真と OCR には、カラーの画像を使う
     let images: CardImages
     let photo: Blob
     try {
@@ -111,7 +112,6 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
         const { orientCard } = await ocr()
         doc = await orientCard(doc, (progress) => progress.phase === 'loading' && setStage({ kind: 'ocr', progress }))
       }
-      ocrCanvas = toCanvas(doc.gray)
       images = doc
       photo = await canvasToJpeg(toCanvas(doc.color))
       onPhoto(photo)
@@ -142,8 +142,8 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     }
     setStage({ kind: 'ocr', progress: { phase: 'loading', progress: 0 } })
     try {
-      const { recognizeCard } = await ocr()
-      const result = await recognizeCard(ocrCanvas, (progress) => setStage({ kind: 'ocr', progress }), images)
+      const [{ recognizeCard }, { toCanvas }] = await Promise.all([ocr(), scanImage()])
+      const result = await recognizeCard(images, toCanvas, (progress) => setStage({ kind: 'ocr', progress }))
       onOcr(result.text, result.fields)
       onMessage({ kind: 'ok', text: fellBack ? `${fellBack} ${done}` : done })
     } catch (e) {

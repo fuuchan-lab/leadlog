@@ -272,18 +272,30 @@ export function groupLines(pieces: Piece[]): OcrLine[] {
   return lines.map(({ text, height, confidence }) => ({ text, height, confidence }))
 }
 
-/** 画像の文字を読む。行ごとの文字・字の高さ・自信の度合いを返す。boxes は、すでに探してある文字の場所（省略すると探す） */
+/** 1つの四角を読んだ結果 */
+export interface BoxRead {
+  text: string
+  confidence: number
+}
+
+/** 文字の場所と、すでに読んである四角の結果（向きを調べた時のもの。同じ四角をもう一度読まないため） */
+export interface Found {
+  boxes: Box[]
+  read: Map<Box, BoxRead>
+}
+
+/** 画像の文字を読む。行ごとの文字・字の高さ・自信の度合いを返す。found は、すでに探してある文字の場所（省略すると探す） */
 export async function readLines(
   engine: PaddleEngine,
   img: RGBAImage,
   onProgress?: (done: number) => void,
-  boxes?: Box[],
+  found?: Found,
 ): Promise<OcrLine[]> {
-  boxes ??= await detect(engine, img)
+  const boxes = found?.boxes ?? (await detect(engine, img))
   onProgress?.(0.3)
   const pieces: Piece[] = []
   for (let i = 0; i < boxes.length; i++) {
-    const r = await recognizeBox(engine, img, boxes[i])
+    const r = found?.read.get(boxes[i]) ?? (await recognizeBox(engine, img, boxes[i]))
     pieces.push({ ...boxes[i], ...r })
     onProgress?.(0.3 + (0.7 * (i + 1)) / boxes.length)
   }
@@ -299,43 +311,56 @@ export function rotateBox(b: Box, width: number, height: number, times: number):
   return b
 }
 
-/** 向きを調べるために読む行の数（大きい行から） */
-const ROTATION_SAMPLES = 6
+/** 向きを調べるために読む行の数 */
+const ROTATION_SAMPLES = 4
+/** 向きを調べる行の、長い辺÷短い辺の上限（長い行は読むのに時間がかかるので、短めの行で調べる） */
+const ROTATION_MAX_ASPECT = 10
+/** この自信の度合い以上で読めた向きは、ほかの向きを試さずに採る */
+const ROTATION_SURE = 75
 /** 回した向きを採る、自信の度合いの下限と、今の向きとの差の下限 */
 const ROTATION_MIN_CONFIDENCE = 55
 const ROTATION_MARGIN = 12
 
 /**
- * 名刺の向きを調べる。右に何回（90度ずつ）回せば、文字が読める向きになるか（0〜3）と、今の向きで探した文字の場所。
- * 大きい行をいくつか、向きを変えて読み、いちばん自信を持って読めた向きを選ぶ。
+ * 名刺の向きを調べる。右に何回（90度ずつ）回せば、文字が読める向きになるか（0〜3）と、
+ * その向きに回した画像での文字の場所・読んだ結果（後で全体を読む時に使い回す）。
+ * 行をいくつか、向きを変えて読み、自信を持って読めた向きを選ぶ。
  * はっきり良い向きが無い時（縦書きの名刺など）は、回さない（0）
  */
-export async function findRotation(engine: PaddleEngine, img: RGBAImage): Promise<{ times: number; boxes: Box[] }> {
+export async function findRotation(engine: PaddleEngine, img: RGBAImage): Promise<{ times: number; image: RGBAImage; found: Found }> {
   const boxes = await detect(engine, img)
-  // 向きの分かる、細長い行（長い辺が短い辺の2倍以上）を、大きい順に
-  const long = boxes
-    .map((b) => ({ b, w: b.x1 - b.x0, h: b.y1 - b.y0 }))
+  const asIs = { times: 0, image: img, found: { boxes, read: new Map<Box, BoxRead>() } }
+  // 向きの分かる、細長い行（長い辺が短い辺の2倍以上）。長すぎない行を先に、大きい順に
+  const shaped = boxes
+    .map((b, index) => ({ index, w: b.x1 - b.x0, h: b.y1 - b.y0 }))
     .filter(({ w, h }) => Math.max(w, h) >= 2 * Math.min(w, h))
-    .sort((p, q) => q.w * q.h - p.w * p.h)
-    .slice(0, ROTATION_SAMPLES)
-  if (long.length === 0) return { times: 0, boxes }
-  // 横長の行が多ければ「今の向き」か「逆さま」、縦長の行が多ければ「横倒し」（右か左）
-  const wide = long.filter(({ w, h }) => w > h).length
-  const candidates = wide * 2 >= long.length ? [0, 2] : [0, 1, 3]
-  const score = async (times: number) => {
-    const turned = rotate90(img, times)
+  const short = (p: { w: number; h: number }) => Math.max(p.w, p.h) <= ROTATION_MAX_ASPECT * Math.min(p.w, p.h)
+  const samples = shaped.sort((p, q) => Number(short(q)) - Number(short(p)) || q.w * q.h - p.w * p.h).slice(0, ROTATION_SAMPLES)
+  if (samples.length === 0) return asIs
+  // 横長の行が多ければ「今の向き」か「逆さま」、縦長の行が多ければ「横倒し」（右か左。どちらも読めなければ今の向き）
+  const wide = samples.filter(({ w, h }) => w > h).length
+  const candidates = wide * 2 >= samples.length ? [0, 2] : [1, 3, 0]
+  const tried: { times: number; score: number; image: RGBAImage; found: Found }[] = []
+  for (const times of candidates) {
+    const image = rotate90(img, times)
+    const turned = boxes.map((b) => rotateBox(b, img.width, img.height, times))
+    const read = new Map<Box, BoxRead>()
     let sum = 0
-    for (const { b } of long) {
-      const r = await recognizeBox(engine, turned, rotateBox(b, img.width, img.height, times))
+    for (const { index } of samples) {
+      const r = await recognizeBox(engine, image, turned[index])
+      read.set(turned[index], r)
       // 1文字しか読めない行は、たまたま読めただけのことが多いので数えない
       if ([...r.text].length >= 2) sum += r.confidence
     }
-    return sum / long.length
+    tried.push({ times, score: sum / samples.length, image, found: { boxes: turned, read } })
+    // 十分に自信を持って読めたら、ほかの向きは試さない
+    if (sum / samples.length >= ROTATION_SURE) break
   }
-  const scores: number[] = []
-  for (const times of candidates) scores.push(await score(times))
-  let best = 0
-  for (let i = 1; i < candidates.length; i++) if (scores[i] > scores[best]) best = i
-  const ok = best > 0 && scores[best] >= ROTATION_MIN_CONFIDENCE && scores[best] >= scores[0] + ROTATION_MARGIN
-  return { times: ok ? candidates[best] : 0, boxes }
+  const best = tried.reduce((a, c) => (c.score > a.score ? c : a))
+  const now = tried.find((c) => c.times === 0)
+  if (best.times === 0) return { times: 0, image: img, found: best.found }
+  // 回す向きは、十分に読めて、今の向き（試していれば）よりはっきり良い時だけ採る
+  const ok = best.score >= ROTATION_MIN_CONFIDENCE && (!now || best.score >= now.score + ROTATION_MARGIN)
+  if (ok) return { times: best.times, image: best.image, found: best.found }
+  return now ? { times: 0, image: img, found: now.found } : asIs
 }

@@ -265,7 +265,9 @@ const SURNAMES = new Set(
     '大久保 熊谷 小池 内藤 桑原 松下 野田 早川 大川 片山 須藤 平井 堀 星 岡崎 石塚 小田 奥村 北川 松浦 菅野 田辺 岩本 大島 ' +
     '伊東 西山 荒井 本間 富田 川村 堀内 宮田 小西 植田 松村 黒田 上原 大石 竹田 竹中 今村 森本 堤 半田 望月 河合 小倉 ' +
     '中井 松原 新田 足立 滝沢 岡 高山 奥田 松永 今野 大谷 宮下 中尾 西尾 村井 三宅 片岡 長田 金井 富永 岸 土井 八木 堀田 ' +
-    '菅 野崎 永田 久野 丹羽 栗原 平川 新谷 神田 吉野 吉岡 若林 大山 岩井 下田 森下 稲垣 萩原 白石 北野 坂口 宇野 岩瀬 高島'
+    '菅 野崎 永田 久野 丹羽 栗原 平川 新谷 神田 吉野 吉岡 若林 大山 岩井 下田 森下 稲垣 萩原 白石 北野 坂口 宇野 岩瀬 高島 ' +
+    // 部署の語（部・室）で終わる姓。部署と間違えないために入れておく
+    '安部 岡部 磯部 矢部 長谷部 園部 軽部 建部 小室 氷室 山室'
   ).split(' '),
 )
 
@@ -274,6 +276,19 @@ function startsWithSurname(name: string): boolean {
   const s = name.replace(/\s/g, '')
   for (let len = 3; len >= 1; len--) if (s.length > len && SURNAMES.has(s.slice(0, len))) return true
   return false
+}
+
+/** 部署の語で終わっているか（「営業部」「第一課」） */
+const DEPT_END_RE = /(?:部|課|室|門|グループ|センター|所|社|店|場|科|専攻|チーム)$/
+
+/**
+ * 部署の行か。部署の語（部・課・室など）を含んでいても、氏名の形で、よくある姓で始まり、部署の語で終わらない行
+ * （「阿部 晃博」「服部 太郎」）は、姓に「部」「室」が入っているだけなので、部署にしない
+ */
+function isDepartment(text: string): boolean {
+  if (!DEPT_RE.test(text)) return false
+  const t = trimJunk(text)
+  return !(JA_NAME_RE.test(t) && startsWithSurname(t) && !DEPT_END_RE.test(t))
 }
 
 const KANA_NAME_RE = /^[\p{Script=Hiragana}\p{Script=Katakana}ー]{2,6}\s?[\p{Script=Hiragana}\p{Script=Katakana}ー]{1,6}$/u
@@ -358,7 +373,8 @@ function nameCandidates(lines: Line[], companyLine: Line | undefined, department
     if (withRomaji) text = withRomaji[1]
     // 漢字の氏名の後ろの、1〜2文字の OCR のごみ（「中村直樹 s。」）を外す
     text = text.replace(/^([\p{Script=Han}々].*?[\p{Script=Han}々\p{Script=Hiragana}])\s+[A-Za-z0-9。、.,]{1,2}$/u, '$1')
-    if (!text || text === department || DEPT_RE.test(text) || NOT_NAME_RE.test(text)) return
+    // 「本 社」のように字の間が空いていても、氏名ではない語として見分ける
+    if (!text || text === department || isDepartment(text) || NOT_NAME_RE.test(text.replace(/\s/g, ''))) return
     let score = (l.height / maxHeight) * 3
     /** OCR の自信が低くても、氏名だと言える手がかりがあるか */
     let supported = false
@@ -383,7 +399,11 @@ function nameCandidates(lines: Line[], companyLine: Line | undefined, department
       if (!inEmail && !/[a-z]/.test(text) && !/[A-Z]{4}/.test(text)) return
       score += inEmail ? 6 : 3
       supported = inEmail
-    } else if (KANA_NAME_RE.test(text)) score += 0.5
+    } else if (KANA_NAME_RE.test(text)) {
+      // 役職を外した残りのカタカナ（「アプリケーションエンジニア」の「アプリケーション」）は、氏名ではない
+      if (t) return
+      score += 0.5
+    }
     // 名前らしい形（漢字の氏名・英語の氏名・かなの氏名）でない行は、名前にしない（OCR のごみを名前にしないため）
     else return
     const weak = l.confidence !== undefined && l.confidence < LOW_CONFIDENCE && !supported
@@ -448,7 +468,7 @@ export function extractWithNames(input: OcrLine[]): { fields: Extracted; names: 
     if (l === companyLine || isContactLine(l.text)) continue
     const t = findTitle(l.text)
     if (t && !title) title = t
-    if (!department && DEPT_RE.test(l.text)) {
+    if (!department && isDepartment(l.text)) {
       const rest = t ? removeTitle(l.text, t) : l.text
       // 役職だけの行（「部長」など）は部署にしない
       if (rest && !TITLE_WORDS.includes(rest)) department = rest.replace(/[\s/／|｜・]+$/, '')
