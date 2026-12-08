@@ -12,6 +12,7 @@ import {
   type Quad,
   type RGBAImage,
 } from './document.ts'
+import { decodeImage } from './decode.ts'
 
 /** 読み込む写真の長辺の上限。スマホの写真（4000px 以上）をそのまま扱うと重いため */
 const LOAD_MAX_SIDE = 2400
@@ -39,11 +40,13 @@ function readPixels(source: CanvasImageSource, width: number, height: number): R
 
 /** 写真を読み込む（撮影した向きに合わせて回し、大きすぎれば縮める） */
 export async function loadPhoto(file: Blob): Promise<RGBAImage> {
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-  const s = Math.min(1, LOAD_MAX_SIDE / Math.max(bitmap.width, bitmap.height))
-  const img = readPixels(bitmap, Math.round(bitmap.width * s), Math.round(bitmap.height * s))
-  bitmap.close()
-  return img
+  const photo = await decodeImage(file)
+  try {
+    const s = Math.min(1, LOAD_MAX_SIDE / Math.max(photo.width, photo.height))
+    return readPixels(photo.source, Math.max(1, Math.round(photo.width * s)), Math.max(1, Math.round(photo.height * s)))
+  } finally {
+    photo.close()
+  }
 }
 
 export function toCanvas(img: RGBAImage): HTMLCanvasElement {

@@ -4,7 +4,7 @@
  * tesseract.js が読み違える文字に強い。
  * ブラウザ機能には触れない（ONNX Runtime は呼び出し側から渡す）ので、Node でもテストできる。
  */
-import type { RGBAImage } from './document.ts'
+import { rotate90, type RGBAImage } from './document.ts'
 import type { OcrLine } from './extract.ts'
 
 /** ONNX Runtime のうち、ここで使う部分（onnxruntime-web / onnxruntime-node のどちらでも合う形） */
@@ -270,9 +270,14 @@ export function groupLines(pieces: Piece[]): OcrLine[] {
   return lines.map(({ text, height, confidence }) => ({ text, height, confidence }))
 }
 
-/** 画像の文字を読む。行ごとの文字・字の高さ・自信の度合いを返す */
-export async function readLines(engine: PaddleEngine, img: RGBAImage, onProgress?: (done: number) => void): Promise<OcrLine[]> {
-  const boxes = await detect(engine, img)
+/** 画像の文字を読む。行ごとの文字・字の高さ・自信の度合いを返す。boxes は、すでに探してある文字の場所（省略すると探す） */
+export async function readLines(
+  engine: PaddleEngine,
+  img: RGBAImage,
+  onProgress?: (done: number) => void,
+  boxes?: Box[],
+): Promise<OcrLine[]> {
+  boxes ??= await detect(engine, img)
   onProgress?.(0.3)
   const pieces: Piece[] = []
   for (let i = 0; i < boxes.length; i++) {
@@ -281,4 +286,54 @@ export async function readLines(engine: PaddleEngine, img: RGBAImage, onProgress
     onProgress?.(0.3 + (0.7 * (i + 1)) / boxes.length)
   }
   return groupLines(pieces)
+}
+
+/** 画像を右に times 回（90度ずつ）回した時の、四角の位置 */
+export function rotateBox(b: Box, width: number, height: number, times: number): Box {
+  const n = ((times % 4) + 4) % 4
+  if (n === 1) return { x0: height - b.y1, y0: b.x0, x1: height - b.y0, y1: b.x1 }
+  if (n === 2) return { x0: width - b.x1, y0: height - b.y1, x1: width - b.x0, y1: height - b.y0 }
+  if (n === 3) return { x0: b.y0, y0: width - b.x1, x1: b.y1, y1: width - b.x0 }
+  return b
+}
+
+/** 向きを調べるために読む行の数（大きい行から） */
+const ROTATION_SAMPLES = 6
+/** 回した向きを採る、自信の度合いの下限と、今の向きとの差の下限 */
+const ROTATION_MIN_CONFIDENCE = 55
+const ROTATION_MARGIN = 12
+
+/**
+ * 名刺の向きを調べる。右に何回（90度ずつ）回せば、文字が読める向きになるか（0〜3）と、今の向きで探した文字の場所。
+ * 大きい行をいくつか、向きを変えて読み、いちばん自信を持って読めた向きを選ぶ。
+ * はっきり良い向きが無い時（縦書きの名刺など）は、回さない（0）
+ */
+export async function findRotation(engine: PaddleEngine, img: RGBAImage): Promise<{ times: number; boxes: Box[] }> {
+  const boxes = await detect(engine, img)
+  // 向きの分かる、細長い行（長い辺が短い辺の2倍以上）を、大きい順に
+  const long = boxes
+    .map((b) => ({ b, w: b.x1 - b.x0, h: b.y1 - b.y0 }))
+    .filter(({ w, h }) => Math.max(w, h) >= 2 * Math.min(w, h))
+    .sort((p, q) => q.w * q.h - p.w * p.h)
+    .slice(0, ROTATION_SAMPLES)
+  if (long.length === 0) return { times: 0, boxes }
+  // 横長の行が多ければ「今の向き」か「逆さま」、縦長の行が多ければ「横倒し」（右か左）
+  const wide = long.filter(({ w, h }) => w > h).length
+  const candidates = wide * 2 >= long.length ? [0, 2] : [0, 1, 3]
+  const score = async (times: number) => {
+    const turned = rotate90(img, times)
+    let sum = 0
+    for (const { b } of long) {
+      const r = await recognizeBox(engine, turned, rotateBox(b, img.width, img.height, times))
+      // 1文字しか読めない行は、たまたま読めただけのことが多いので数えない
+      if ([...r.text].length >= 2) sum += r.confidence
+    }
+    return sum / long.length
+  }
+  const scores: number[] = []
+  for (const times of candidates) scores.push(await score(times))
+  let best = 0
+  for (let i = 1; i < candidates.length; i++) if (scores[i] > scores[best]) best = i
+  const ok = best > 0 && scores[best] >= ROTATION_MIN_CONFIDENCE && scores[best] >= scores[0] + ROTATION_MARGIN
+  return { times: ok ? candidates[best] : 0, boxes }
 }

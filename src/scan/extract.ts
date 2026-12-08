@@ -110,7 +110,10 @@ export function findPhone(lines: string[]): string {
     // 1行に複数の見出しがある場合に分ける（「TEL 03-… FAX 03-…」「T 03-… F 03-…」）
     const segments = line
       .replace(EMAIL_RE, ' ')
-      .split(/(?=\b(?:tel|fax|mobile|phone)\b)|(?<=\d)(?=(?:tel|fax|mobile|phone)[\s.:：]*[+\d(])|(?=携帯|電話|直通|ファクス|ファックス)|\s(?=[TFM][.:：\s]\s?[+\d(])/i)
+      // 番号と次の見出しがくっついている所（「…1302Fax03-…」）に、区切りの印を入れる
+      // （「後ろを見る」正規表現は、古い Safari（iOS 16.3 まで）で動かないので使わない）
+      .replace(/(\d)(?=(?:tel|fax|mobile|phone)[\s.:：]*[+\d(])/gi, '$1\n')
+      .split(/(?=\b(?:tel|fax|mobile|phone)\b)|\n|(?=携帯|電話|直通|ファクス|ファックス)|\s(?=[TFM][.:：\s]\s?[+\d(])/i)
     for (const seg of segments) {
       for (const m of seg.matchAll(PHONE_RE)) {
         const phone = cleanPhone(m[0])
@@ -243,7 +246,10 @@ export function trimJunk(s: string): string {
   return s
     .replace(/^[\s\-‐ー_|｜/\\[\]【】「」『』()（）<>《》〈〉.,。、・:：;'"`~*※〇○●◯]+/u, '')
     // 後ろの「ー」は、カタカナの語の長音（「デンソー」）なら残す
-    .replace(/(?:[\s\-‐_|｜/\\[\]【】「」『』()（）<>《》〈〉.,。、・:：;'"`~*※〇○●◯]|(?<!\p{Script=Katakana})ー)+$/u, '')
+    // （「後ろを見る」正規表現は、古い Safari（iOS 16.3 まで）で動かないので使わない）
+    .replace(/[\s\-‐ー_|｜/\\[\]【】「」『』()（）<>《》〈〉.,。、・:：;'"`~*※〇○●◯]+$/u, (junk, at: number, all: string) =>
+      junk.startsWith('ー') && /\p{Script=Katakana}$/u.test(all.slice(0, at)) ? 'ー' : '',
+    )
     .trim()
 }
 

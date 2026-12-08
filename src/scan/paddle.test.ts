@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boxesFromMap, groupLines } from './paddle.ts'
+import { boxesFromMap, groupLines, rotateBox } from './paddle.ts'
 
 test('文字らしさの地図から、つながった領域ごとに四角を取り出す', () => {
   const w = 40
@@ -41,4 +41,16 @@ test('離れすぎた1文字どうしはつながない。行の自信は、い�
   assert.deepEqual(joined, [{ text: '秋田', height: 50, confidence: 83 }])
   // 姓と名が別の四角になった時は、間を空けてつなぐ
   assert.equal(groupLines([piece('五十嵐', 0, 0, 300, 100), piece('直樹', 380, 2, 580, 102)])[0].text, '五十嵐 直樹')
+})
+
+test('画像を回した時の四角の位置は、画素を回した結果と合う', () => {
+  // 幅 6・高さ 4 の画像の、左上の 2×1 の四角
+  const box = { x0: 0, y0: 0, x1: 2, y1: 1 }
+  assert.deepEqual(rotateBox(box, 6, 4, 0), box)
+  // 右に90度: 左上は右上へ（幅 4・高さ 6 の画像の、右上の 1×2）
+  assert.deepEqual(rotateBox(box, 6, 4, 1), { x0: 3, y0: 0, x1: 4, y1: 2 })
+  // 180度: 右下へ
+  assert.deepEqual(rotateBox(box, 6, 4, 2), { x0: 4, y0: 3, x1: 6, y1: 4 })
+  // 左に90度（右に270度）: 左下へ
+  assert.deepEqual(rotateBox(box, 6, 4, 3), { x0: 0, y0: 4, x1: 1, y1: 6 })
 })

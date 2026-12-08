@@ -6,7 +6,8 @@
  * 展示会場の回線が弱くても読み取れる（設定の「OCRの準備」で、事前にダウンロードしておける）。
  */
 import type { Worker } from 'tesseract.js'
-import type { RGBAImage } from './document.ts'
+import { rotate90, type RGBAImage } from './document.ts'
+import type { Box } from './paddle.ts'
 import { chooseName, extractWithNames, mergeMissing, type Extracted, type OcrLine } from './extract.ts'
 
 export interface OcrProgress {
@@ -127,6 +128,31 @@ export interface CardImages {
   gray: RGBAImage
 }
 
+/** 向きを調べた時に探した、文字の場所（同じ画像を読む時に使い回す） */
+const foundBoxes = new WeakMap<RGBAImage, Box[]>()
+
+/**
+ * 名刺の向きを自動で直す（横倒し・逆さまに撮った名刺を、文字が読める向きに回す）。
+ * PaddleOCR で、向きを変えて読み比べる。PaddleOCR を使えない端末や、はっきりしない時は、そのまま返す
+ */
+export async function orientCard(images: CardImages, onProgress?: Listener): Promise<CardImages> {
+  try {
+    const { loadPaddle } = await paddle()
+    const engine = await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
+    paddleReady = true
+    const { findRotation } = await import('./paddle.ts')
+    const { times, boxes } = await findRotation(engine, images.color)
+    if (times === 0) {
+      foundBoxes.set(images.color, boxes)
+      return images
+    }
+    return { color: rotate90(images.color, times), gray: rotate90(images.gray, times) }
+  } catch (e) {
+    console.error('[orient]', e)
+    return images
+  }
+}
+
 /**
  * PaddleOCR で読む。まずカラーの画像を読み、氏名か会社名が見つからない時だけ、白黒の画像でも読んで補う
  * （色の薄い字・地の模様で読み落とした行は、コントラストを広げた白黒の方が読めることがある）
@@ -137,7 +163,7 @@ async function recognizeWithPaddle(images: CardImages, onProgress?: Listener): P
   paddleReady = true
   const { readLines } = await import('./paddle.ts')
   const recognizing = (progress: number) => onProgress?.({ phase: 'recognizing', progress })
-  const lines = await readLines(engine, images.color, recognizing)
+  const lines = await readLines(engine, images.color, recognizing, foundBoxes.get(images.color))
   const base = extractWithNames(lines)
   let fields = base.fields
   if (!fields.name || !fields.company) {

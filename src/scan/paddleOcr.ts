@@ -49,8 +49,26 @@ async function download(path: string, onBytes: (n: number) => void): Promise<Arr
   return out.buffer
 }
 
+let supported: boolean | null = null
+
+/** この端末で PaddleOCR を動かせるか（WebAssembly の SIMD が要る。iPhone は iOS 16.4 から） */
+export function canRunPaddle(): boolean {
+  if (supported === null) {
+    try {
+      // SIMD の命令を1つだけ含む、小さな WebAssembly のモジュール。対応していれば「正しい」と判定される
+      const probe = [0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]
+      supported = typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array(probe))
+    } catch {
+      supported = false
+    }
+  }
+  return supported
+}
+
 /** モデルを読み込んで、読み取りの準備をする（2回目からはすぐ返る）。onProgress は 0〜1 */
 export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngine> {
+  // 古い端末（iOS 16.3 以前など）は、動かすのに必要な機能が無い。数十MB を読み込む前にやめる（呼び出し側は以前の方法で読む）
+  if (!canRunPaddle()) return Promise.reject(new Error('ocr-unsupported'))
   enginePromise ??= (async () => {
     let loaded = 0
     const onBytes = (n: number) => {
