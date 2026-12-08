@@ -1091,11 +1091,27 @@ textarea.sticky::placeholder {
   touch-action: none;
   user-select: none;
 }
+/* 写真は、下のボタン（再撮影・この範囲で読み取る）まで画面に収まる高さにする。
+   ポップアップの高さ（88dvh）から、見出し・説明・ボタン・余白の分を引く。
+   枠（四隅の丸）がずれないよう、写真の縦横比のまま縮め、写真の大きさに枠を合わせる */
+.scan-stage {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+}
 .scan-image {
-  width: 100%;
-  max-height: 60vh;
-  object-fit: contain;
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: max(160px, calc(88vh - 300px));
+  max-height: max(160px, calc(88dvh - 300px));
   border-radius: 8px;
+}
+/* 「名刺が見つかりません」の知らせが出ている時は、その分も引く */
+.scan-card:has(> .banner) .scan-image {
+  max-height: max(160px, calc(88vh - 370px));
+  max-height: max(160px, calc(88dvh - 370px));
 }
 .scan-overlay {
   position: absolute;
@@ -1278,9 +1294,6 @@ input[type='time'] {
     max-width: 920px;
     width: min(920px, 92vw);
   }
-  .scan-image {
-    max-height: 70vh;
-  }
   .modal-card {
     max-width: 640px;
   }
@@ -1299,12 +1312,6 @@ input[type='time'] {
   }
 }
 
-/* スマホの横向き（高さが低い）: グラフを低くして、入力欄が隠れないようにする */
-@media (max-height: 500px) and (orientation: landscape) {
-  .scan-image {
-    max-height: 55vh;
-  }
-}
 
 /* 入力欄の区切り（紙の Fair Meeting Note と同じ区切り） */
 .form-section {
@@ -1653,6 +1660,13 @@ input[type='datetime-local'] {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+  /* 画面が低くて収まらない時（スマホの横向きなど）も、ボタンはポップアップの下端に残して隠さない */
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: -6px -16px;
+  padding: 6px 16px;
+  background: var(--card);
 }
 .scan-main-actions button {
   min-height: 48px;
