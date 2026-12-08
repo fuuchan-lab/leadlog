@@ -10,15 +10,13 @@ import { GoogleLogo } from './GoogleLogo.tsx'
 import { driveConfig } from '../drive.ts'
 
 interface Props {
-  view: 'home' | 'settings'
-  onToggleSettings: () => void
   auth: GoogleAuth
   sync: SyncState
   unsyncedCount: number
 }
 
-/** アプリ名・Googleログインボタン（設定の画面では「戻る」も）。設定とヘルプは、下のナビから開く */
-export function Header({ view, onToggleSettings, auth, sync, unsyncedCount }: Props) {
+/** アプリ名・Googleログインボタン。設定とヘルプは、下のナビから開く */
+export function Header({ auth, sync, unsyncedCount }: Props) {
   const { t } = useI18n()
   const { account, connecting, login } = auth
   const [accountOpen, setAccountOpen] = useState(false)
@@ -30,7 +28,7 @@ export function Header({ view, onToggleSettings, auth, sync, unsyncedCount }: Pr
 
   return (
     <>
-      <header className={`topbar${view === 'settings' ? ' topbar-settings' : ''}`}>
+      <header className="topbar">
         <div className="brand">
           <img className="brand-logo" src="./icon-192.png" alt="" />
           <div className="brand-text">
@@ -39,21 +37,6 @@ export function Header({ view, onToggleSettings, auth, sync, unsyncedCount }: Pr
           </div>
         </div>
         <div className="topbar-actions">
-          {view === 'settings' && (
-            <button className="icon-button back-icon" onClick={onToggleSettings} aria-label={t('header.back')} title={t('header.back')}>
-              {/* 戻る（左向きの矢印） */}
-              <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false">
-                <path
-                  d="M15 5l-7 7 7 7"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          )}
           <button
             className={`google-button${live ? ' google-button-live' : ''}`}
             disabled={connecting}

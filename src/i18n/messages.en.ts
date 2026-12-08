@@ -13,7 +13,6 @@ export const en: Record<MessageKey, string> = {
 
   'header.eyebrow': 'Exhibition Lead Manager',
   'header.title': 'LeadLog',
-  'header.back': 'Back',
   'nav.menu': 'Menu',
   'nav.capture': 'Capture',
   'nav.list': 'Records',
