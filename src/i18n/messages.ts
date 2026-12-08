@@ -33,6 +33,8 @@ export const ja = {
   'account.switch': 'アカウントを切り替え',
   'account.signOut': 'ログアウト',
   'sync.syncing': '同期中…',
+  'sync.loggingIn': 'ログインしています…',
+  'sync.loadingData': 'Google ドライブからデータを読み込んでいます… 終わるまで、表示が古いことがあります。',
   'sync.error': '同期できませんでした（未同期 {n}件）。通信状況を確認するか、ログインし直してください。',
   'sync.unsynced': '未同期のリードが {n}件 あります。',
   'sync.done': '同期済み（{time}）',

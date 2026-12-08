@@ -111,6 +111,16 @@ export default function App() {
         unsyncedCount={unsyncedCount}
       />
 
+      {/* ログインしてから、ドライブのデータを取り込み終えるまで。画面のデータが更新の途中だと分かるようにする */}
+      {(auth.connecting || sync.loading) && (
+        <p className="banner banner-info loading-banner" role="status" aria-live="polite">
+          <span className="hourglass" aria-hidden="true">
+            ⏳
+          </span>
+          {t(auth.connecting ? 'sync.loggingIn' : 'sync.loadingData')}
+        </p>
+      )}
+
       {/* 電波がない場所でも登録できることを伝える。ネットにつながると自動で同期する */}
       {!online && (
         <p className="banner banner-info" role="status">

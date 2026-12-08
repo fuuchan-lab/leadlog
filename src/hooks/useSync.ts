@@ -42,11 +42,14 @@ export function useSync(
   const lastRunRef = useRef(0)
   /** 続けて失敗した回数（やり直すまでの待ち時間を決める。送れたら 0 に戻す） */
   const [failures, setFailures] = useState(0)
+  /** ログインしてから、最初の同期が終わったか（終わるまでは、画面のデータがまだ古いかもしれない） */
+  const [settled, setSettled] = useState(false)
 
   const run = useCallback(async () => {
     // 電波がない間は同期を試さない（リードは端末に残り、ネットが戻ったら同期する）
     if (navigator.onLine === false) {
       setStatus('offline')
+      setSettled(true)
       return
     }
     lastRunRef.current = Date.now()
@@ -65,6 +68,8 @@ export function useSync(
       setError(describeError(e))
       setFailures((n) => n + 1)
       setStatus(e instanceof DeviceLimitError ? 'limit' : 'error')
+    } finally {
+      setSettled(true)
     }
   }, [reload, onSynced, lang])
 
@@ -72,6 +77,8 @@ export function useSync(
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (loggedIn) void run()
+    // ログアウトしたら、次のログインでまた最初の同期を待つ
+    else setSettled(false)
   }, [loggedIn, run])
 
   // 未同期のリードや設定の変更ができたら、少し待ってからまとめて同期
@@ -112,7 +119,14 @@ export function useSync(
     }
   }, [loggedIn, run])
 
-  return { status: loggedIn ? status : 'idle', lastSyncAt, error, syncNow: run }
+  return {
+    status: loggedIn ? status : 'idle',
+    lastSyncAt,
+    error,
+    syncNow: run,
+    /** ログインした後、ドライブのデータをまだ取り込み終えていない（最初の同期の途中） */
+    loading: loggedIn && !settled,
+  }
 }
 
 export type SyncState = ReturnType<typeof useSync>
