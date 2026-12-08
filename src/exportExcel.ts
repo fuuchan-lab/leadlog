@@ -6,7 +6,7 @@ import { ensureFolder, ensureSubfolder, uploadFile } from './drive.ts'
 import { CARD_MAX_HEIGHT, CARD_MAX_WIDTH, cardsSheet, exportFileName, exportPackageName, hourlySheet, leadsSheet } from './excelData.ts'
 import { loadLeadPhoto } from './photos.ts'
 import { fitSize, imageSize } from './scan/logo.ts'
-import { PACKAGE_DATA_FILE, photoFileName, serializeLeads } from './syncMerge.ts'
+import { PACKAGE_DATA_FILE, photoFileName, serializePackage } from './syncMerge.ts'
 import { createZip, type ZipEntry } from './zip.ts'
 import type { Lang, TFn } from './i18n/context.ts'
 import type { Exhibition } from './exhibitions.ts'
@@ -99,7 +99,7 @@ export async function buildWorkbook(
     ...(hourly ? [{ data: hourly.data, sheet: t('xlsx.sheetHourly'), columns: hourly.columns, stickyRowsCount: hourly.headerRows }] : []),
     ...(cards ? [{ data: cards.data, sheet: t('xlsx.sheetCards'), columns: cards.columns, images: cardImages }] : []),
     // あとで Excel から読み込むためのデータ（非表示シート。leadlog-data.json と同じ内容）
-    { data: chunkText(serializeLeads(leads)).map((value) => [{ value }]), sheet: DATA_SHEET_NAME },
+    { data: chunkText(serializePackage(leads, ex)).map((value) => [{ value }]), sheet: DATA_SHEET_NAME },
   ]).toBlob()
   // 「リード」シートの見出しにフィルターを付ける（見出しの最後の行から、最後のリードまで）
   return patchWorkbook(book, {
@@ -120,10 +120,15 @@ export interface ExportResult {
  * Excel と一緒に、あとで「読み込む」で戻せるように、名刺・バッジの画像とデータ（JSON）も集める。
  * 削除・ごみ箱のリードは対象外（leads は既にそれらを除いたもの）
  */
-async function collectPackageFiles(leads: Lead[], workbook: Blob, workbookName: string): Promise<ZipEntry[]> {
+async function collectPackageFiles(
+  leads: Lead[],
+  ex: Exhibition | null,
+  workbook: Blob,
+  workbookName: string,
+): Promise<ZipEntry[]> {
   const files: ZipEntry[] = [
     { name: workbookName, data: new Uint8Array(await workbook.arrayBuffer()) },
-    { name: PACKAGE_DATA_FILE, data: new TextEncoder().encode(serializeLeads(leads)) },
+    { name: PACKAGE_DATA_FILE, data: new TextEncoder().encode(serializePackage(leads, ex)) },
   ]
   for (const l of leads) {
     if (!l.photoId) continue
@@ -143,14 +148,16 @@ export async function exportToDrive(
   ex: Exhibition | null,
   t: TFn,
   lang: Lang,
+  /** 書き出すフォルダーの名前（省略時は展示会名。削除の前の控えは、毎回別の名前にする） */
+  folderNameOverride?: string,
 ): Promise<ExportResult> {
   const workbook = await buildWorkbook(leads, settings, ex, t, lang)
   const now = new Date()
   const workbookName = exportFileName(ex?.name ?? '', now)
-  const folderName = exportPackageName(ex?.name ?? '', now)
+  const folderName = folderNameOverride ?? exportPackageName(ex?.name ?? '', now)
   const folderId = await ensureFolder()
   const subId = await ensureSubfolder(folderId, folderName)
-  const files = await collectPackageFiles(leads, workbook, workbookName)
+  const files = await collectPackageFiles(leads, ex, workbook, workbookName)
   for (const f of files) {
     await uploadFile({
       name: f.name,
@@ -173,7 +180,7 @@ export async function exportToDevice(
   const workbook = await buildWorkbook(leads, settings, ex, t, lang)
   const now = new Date()
   const workbookName = exportFileName(ex?.name ?? '', now)
-  const files = await collectPackageFiles(leads, workbook, workbookName)
+  const files = await collectPackageFiles(leads, ex, workbook, workbookName)
   const zip = await createZip(files)
   const name = `${exportPackageName(ex?.name ?? '', now)}.zip`
   const url = URL.createObjectURL(zip)

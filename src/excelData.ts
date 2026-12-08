@@ -396,6 +396,15 @@ export function exportFileName(exhibition: string, now: Date): string {
 }
 
 /**
+ * 展示会を削除する前に書き出す控えのフォルダー名。LeadLog_<展示会名>_<見出し>_YYYYMMDD-HHMM_<端末ID>。
+ * 毎回別のフォルダーにして、ほかの端末の書き出し・前の控えと混ざらないようにする
+ */
+export function backupPackageName(exhibition: string, label: string, now: Date, deviceId: string): string {
+  const safe = sanitizeName(exhibition)
+  return `LeadLog_${safe ? `${safe}_` : ''}${sanitizeName(label)}_${timestamp(now)}_${deviceId}`
+}
+
+/**
  * 展示会ごとの書き出し（Excel・名刺画像・JSONデータ）をまとめるフォルダー名・ZIPファイル名。
  * 展示会名が無ければ（すべてのリードを書き出す場合など）日時だけにする
  */

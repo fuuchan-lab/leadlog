@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { adScriptLoaded, isAdFreeAccount } from './adsense.ts'
 import { BottomDock, type Tab } from './components/BottomDock.tsx'
 import { CaptureCard } from './components/CaptureCard.tsx'
 import { Header } from './components/Header.tsx'
@@ -7,8 +8,9 @@ import { MemberPrompt } from './components/MemberPrompt.tsx'
 import { SaveChangesModal } from './components/SaveChangesModal.tsx'
 import { StatusCard } from './components/StatusCard.tsx'
 import { loadMember, saveMember } from './device.ts'
+import { isArchivedLead } from './exhibitions.ts'
 import { MAX_DEVICES } from './devices.ts'
-import { useGoogleAuth } from './hooks/useGoogleAuth.ts'
+import { cachedAccountEmail, useGoogleAuth } from './hooks/useGoogleAuth.ts'
 import { useLeads } from './hooks/useLeads.ts'
 import { useOnline } from './hooks/useOnline.ts'
 import { useSharedSettings } from './hooks/useSharedSettings.ts'
@@ -29,18 +31,52 @@ export default function App() {
   // 設定の画面で「戻る」を押した時に、直前に見ていたタブへ戻す
   const [backTab, setBackTab] = useState<Tab>('capture')
   const [member, setMember] = useState(loadMember)
-  const { leads, trash, unsyncedCount, reload, add, update, moveToTrash, restore, purge, moveTo, renameMember } = useLeads()
+  const { leads: allLeads, trash, unsyncedCount, reload, add, update, moveToTrash, restore, purge, moveTo, renameMember } = useLeads()
   const shared = useSharedSettings()
+  // 控えを書き出して削除した展示会のリードは、どの画面にも出さない（データは端末とドライブに残し、控えを読み込むとまた出る）
+  const leads = useMemo(
+    () => allLeads.filter((l) => !isArchivedLead(l, shared.settings.exhibitions)),
+    [allLeads, shared.settings.exhibitions],
+  )
   const auth = useGoogleAuth()
   const sync = useSync(auth.account !== null, unsyncedCount, shared.dirty, reload, shared.refresh, lang)
 
-  const lists = {
-    importance: shared.importance,
-    customerTypes: shared.customerTypes,
-    interests: shared.interests,
-    nextActions: shared.nextActions,
-    members: shared.members,
-  }
+  // 認定のアカウントでログインしている時は、広告を出さない。ログインの復元を待つ間に広告を読み込まないよう、
+  // 前回ログインしたアカウントで先に判定する（確かめ終わるまでは出さない）
+  const [startEmail] = useState(cachedAccountEmail)
+  const email = auth.account?.email ?? (auth.account ? null : startEmail)
+  const [adFree, setAdFree] = useState<{ email: string | null; free: boolean } | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    isAdFreeAccount(email).then(
+      (free) => !cancelled && setAdFree({ email, free }),
+      () => !cancelled && setAdFree({ email, free: false }),
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [email])
+  const adFreeChecked = adFree !== null && adFree.email === email
+  // 広告を読み込んだ後で認定のアカウントにログインした時は、読み込み直して広告を外す
+  useEffect(() => {
+    if (adFreeChecked && adFree.free && adScriptLoaded()) location.reload()
+  }, [adFreeChecked, adFree])
+  const noAds = shared.settings.aiKey !== '' || !adFreeChecked || adFree.free
+
+  const lists = useMemo(
+    () => ({
+      importance: shared.importance,
+      customerTypes: shared.customerTypes,
+      interests: shared.interests,
+      nextActions: shared.nextActions,
+      members: shared.members,
+    }),
+    [shared.importance, shared.customerTypes, shared.interests, shared.nextActions, shared.members],
+  )
+  // 一覧の画面は、切り替えても検索の状態が消えないよう隠して残している。一度開くまでは名刺の写真を読み込まない
+  // （アプリを開いただけで、ドライブから全員分の写真を取りに行かないように）
+  const [listOpened, setListOpened] = useState(tab === 'list')
+  if (tab === 'list' && !listOpened) setListOpened(true)
 
   const changeMember = (name: string) => {
     saveMember(name)
@@ -79,6 +115,13 @@ export default function App() {
       {!online && (
         <p className="banner banner-info" role="status">
           📴 {t('offline.banner')}
+        </p>
+      )}
+
+      {/* ログインしていない間に登録したリードは、この端末の中にしか無い。ブラウザがデータを消すと失われるので知らせる */}
+      {auth.account === null && unsyncedCount > 0 && (
+        <p className="banner banner-warning" role="alert">
+          ⚠ {t('sync.notSavedToDrive', { n: unsyncedCount })}
         </p>
       )}
 
@@ -132,6 +175,7 @@ export default function App() {
           onPurge={purge}
           onMove={moveTo}
           aiKey={shared.settings.aiKey}
+          showPhotos={listOpened}
         />
       </div>
 
@@ -173,7 +217,7 @@ export default function App() {
           onCancel={() => setPendingTab(null)}
         />
       )}
-      <BottomDock tab={tab} onTab={goTab} noAds={shared.settings.aiKey !== ''} />
+      <BottomDock tab={tab} onTab={goTab} noAds={noAds} />
     </main>
   )
 }

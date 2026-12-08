@@ -8,6 +8,12 @@ export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'error' | 'offline' | 'limi
 const FOCUS_SYNC_INTERVAL = 60_000
 /** 画面を開いている間、他の人の登録を取り込むために確認する間隔（前回の同期から1分以上たっていれば同期する） */
 const POLL_INTERVAL = 20_000
+/**
+ * 送れなかった時（電波が弱くて途中で切れた等）に、送っていないリードや設定が残っていれば、やり直すまでの待ち時間。
+ * 回を重ねるごとに少しずつ間を空け、最後は1分ごとに続ける（つながれば、ためておいた分をまとめて送る）
+ */
+export const RETRY_DELAYS = [5_000, 15_000, 30_000, 60_000]
+export const retryDelay = (failures: number) => RETRY_DELAYS[Math.min(Math.max(failures, 1), RETRY_DELAYS.length) - 1]
 
 /**
  * ログイン中、次のタイミングで Google ドライブと同期する。
@@ -15,7 +21,8 @@ const POLL_INTERVAL = 20_000
  * - 画面に戻った時、オンラインに戻った時（前回から1分以上たっていれば）
  * - 画面を開いている間は1分ごと（同じアカウントで使っている他の人の登録を取り込むため）
  * - 「今すぐ同期」を押した時
- * 失敗した場合は、上のいずれかの次の機会に再試行する。
+ * 失敗した場合、送っていないリードや設定が残っていれば、少しずつ間を空けて自動でやり直す（RETRY_DELAYS）。
+ * リード・名刺画像・設定の変更は、送れるまで端末に「未送信」として残るので、アプリを閉じても失われない。
  */
 export function useSync(
   loggedIn: boolean,
@@ -33,6 +40,8 @@ export function useSync(
   /** 直近の同期が失敗した時の、原因の詳細 */
   const [error, setError] = useState<string | null>(null)
   const lastRunRef = useRef(0)
+  /** 続けて失敗した回数（やり直すまでの待ち時間を決める。送れたら 0 に戻す） */
+  const [failures, setFailures] = useState(0)
 
   const run = useCallback(async () => {
     // 電波がない間は同期を試さない（リードは端末に残り、ネットが戻ったら同期する）
@@ -44,14 +53,17 @@ export function useSync(
     setStatus('syncing')
     try {
       const result = await syncNow(lang)
-      if (result.changedLocal) await reload()
+      // 取り込んだ時だけでなく、送った時も読み直す（「未送信」の表示を消すため）
+      if (result.changedLocal || result.uploaded > 0) await reload()
       onSynced()
       setLastSyncAt(Date.now())
       setError(null)
+      setFailures(0)
       setStatus('ok')
     } catch (e) {
       console.error('[sync]', e)
       setError(describeError(e))
+      setFailures((n) => n + 1)
       setStatus(e instanceof DeviceLimitError ? 'limit' : 'error')
     }
   }, [reload, onSynced, lang])
@@ -69,6 +81,14 @@ export function useSync(
     const id = setTimeout(() => void run(), 1500)
     return () => clearTimeout(id)
   }, [loggedIn, pending, run])
+
+  // 送れなかった時は、送っていない分が残っている間、少しずつ間を空けてやり直す
+  // （端末の上限で同期できない時は、やり直しても同じなので続けない）
+  useEffect(() => {
+    if (!loggedIn || status !== 'error' || pending === 0 || failures === 0) return
+    const id = setTimeout(() => void run(), retryDelay(failures))
+    return () => clearTimeout(id)
+  }, [loggedIn, status, pending, failures, run])
 
   // 画面に戻った時・オンラインに戻った時
   useEffect(() => {

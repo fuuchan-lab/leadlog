@@ -182,7 +182,8 @@ export function useLeads() {
       const now = Date.now()
       const changed = (await getAllLeads()).flatMap((lead) => {
         const next = lead.deleted ? null : renameMemberInLead(lead, from, to, now)
-        return next ? [next] : []
+        // この端末のファイルで送るよう、最後に変えたのはこの端末にする（ほかの端末が登録したリードでも）
+        return next ? [{ ...next, updatedBy: currentAuthor() }] : []
       })
       await putLeads(changed)
       applyLocal(changed)

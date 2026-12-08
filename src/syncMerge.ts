@@ -9,6 +9,7 @@
  * 最後に更新した端末のファイルに必ずあるので、全員のファイルを読んで更新時刻の新しい方を採用すれば、
  * 全端末が同じ内容にそろう。
  */
+import { parseExhibition, type Exhibition } from './exhibitions.ts'
 import type { Lead } from './types.ts'
 
 /** ドライブ上のファイルに保存する形（synced は端末ごとの状態なので含めない） */
@@ -33,6 +34,24 @@ export function ownLeads(all: Lead[], deviceId: string): Lead[] {
 
 export function serializeLeads(leads: Lead[]): string {
   return JSON.stringify({ version: 1, leads: leads.map(toRemote) })
+}
+
+/**
+ * 書き出した控え（leadlog-data.json・Excel の非表示シート）の中身。リードと一緒に展示会の情報も入れ、
+ * 読み込んだ時に、削除した展示会を元に戻せるようにする（同期のファイルと同じ形で、展示会の項目が増えただけ）
+ */
+export function serializePackage(leads: Lead[], exhibition: Exhibition | null): string {
+  return JSON.stringify({ version: 1, ...(exhibition ? { exhibition } : {}), leads: leads.map(toRemote) })
+}
+
+/** 控えに入っている展示会。以前のバージョンの控え（展示会の情報が無い）なら null */
+export function parsePackageExhibition(text: string): Exhibition | null {
+  try {
+    const data = JSON.parse(text) as { exhibition?: unknown }
+    return data && data.exhibition ? parseExhibition(data.exhibition) : null
+  } catch {
+    return null
+  }
 }
 
 function isAuthor(x: unknown): boolean {

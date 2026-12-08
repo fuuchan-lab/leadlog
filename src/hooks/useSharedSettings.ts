@@ -5,9 +5,11 @@ import {
   addCategory,
   isSettingsDirty,
   loadSettings,
+  mergeSettings,
   moveCategory,
   removeCategory,
   renameOrMergeCategory,
+  sameSettings,
   saveSettings,
   setSettingsDirty,
   uniqueByLabel,
@@ -46,16 +48,29 @@ export function useSharedSettings() {
   const [settings, setSettings] = useState<SharedSettings>(() => loadSettings(lang))
   const [dirty, setDirty] = useState(isSettingsDirty)
 
-  const persist = useCallback((next: SharedSettings) => {
-    setSettings(next)
-    saveSettings(next)
-    setSettingsDirty(true)
-    setDirty(true)
-  }, [])
+  /**
+   * 変えた設定を保存する。画面が持っている設定は、同期で取り込んだ分より古いことがある
+   * （同期の途中・削除の控えを書き出している間など）ので、端末に保存されている最新の設定と合わせてから保存する。
+   * 変えた所は更新時刻が新しいので、合わせても変えた内容が採用される
+   */
+  const persist = useCallback(
+    (next: SharedSettings) => {
+      const merged = mergeSettings(loadSettings(lang), next)
+      setSettings(merged)
+      saveSettings(merged)
+      setSettingsDirty(true)
+      setDirty(true)
+    },
+    [lang],
+  )
 
   /** 同期で保存内容が変わった後に、画面の表示を保存内容に合わせ直す */
   const refresh = useCallback(() => {
-    setSettings(loadSettings(lang))
+    // 変わっていなければ前のまま（同期のたびに、全部の画面を作り直さないように）
+    setSettings((prev) => {
+      const next = loadSettings(lang)
+      return sameSettings(prev, next) ? prev : next
+    })
     setDirty(isSettingsDirty())
   }, [lang])
 
@@ -81,7 +96,7 @@ export function useSharedSettings() {
   )
 
   const updateExhibition = useCallback(
-    (id: string, fields: Partial<ExhibitionFields> & { deleted?: boolean }) =>
+    (id: string, fields: Partial<ExhibitionFields> & { deleted?: boolean; archived?: boolean }) =>
       persist({
         ...settings,
         exhibitions: settings.exhibitions.map((e) => (e.id === id ? { ...e, ...fields, updatedAt: Date.now() } : e)),
@@ -89,7 +104,25 @@ export function useSharedSettings() {
     [settings, persist],
   )
 
-  const removeExhibition = useCallback((id: string) => updateExhibition(id, { deleted: true }), [updateExhibition])
+  /** 展示会を削除する。控えをドライブに書き出した後に呼ぶ（この展示会のリードも表示しなくなる） */
+  const removeExhibition = useCallback((id: string) => updateExhibition(id, { deleted: true, archived: true }), [updateExhibition])
+
+  /**
+   * 控えから読み込んだ展示会を戻す。削除済みなら削除を取り消し、無ければ（別の Google アカウントで書き出した控えなど）追加する
+   */
+  const restoreExhibition = useCallback(
+    (ex: Exhibition) => {
+      const now = Date.now()
+      const found = settings.exhibitions.find((e) => e.id === ex.id)
+      if (found && !found.deleted) return
+      const restored: Exhibition = { ...(found ?? ex), deleted: undefined, archived: undefined, updatedAt: now }
+      persist({
+        ...settings,
+        exhibitions: found ? settings.exhibitions.map((e) => (e.id === ex.id ? restored : e)) : [...settings.exhibitions, restored],
+      })
+    },
+    [settings, persist],
+  )
 
   /** 重要度・顧客の種類のリストを変える。失敗（空欄・重複）なら理由を返す */
   const changeList = useCallback(
@@ -149,6 +182,7 @@ export function useSharedSettings() {
     createExhibition,
     updateExhibition,
     removeExhibition,
+    restoreExhibition,
     setAiKey,
   }
 }

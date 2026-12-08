@@ -94,6 +94,8 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
     setImp({ status: 'busy' })
     try {
       const result = await run()
+      // 控えに入っていた展示会を戻す（削除した展示会なら削除を取り消し、無ければ追加する）
+      if (result.exhibition) shared.restoreExhibition(result.exhibition)
       setImp({ status: 'done', result })
       await onImported()
     } catch (e) {
@@ -131,7 +133,7 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
         <span className="muted small">{t('help.subtitle')}</span>
       </a>
 
-      <ExhibitionCard shared={shared} leads={leads} onOpened={onExhibitionOpened} />
+      <ExhibitionCard shared={shared} leads={leads} loggedIn={loggedIn} onOpened={onExhibitionOpened} />
 
       <section className="card">
         <div className="row">
@@ -381,6 +383,12 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
         {imp.status === 'done' && (
           <p className="ok" role="status">
             {t('import.done', { n: imp.result.imported, withPhoto: imp.result.withPhoto })}
+            {imp.result.exhibition && (
+              <>
+                <br />
+                {t('import.restoredExhibition', { name: imp.result.exhibition.name || t('exhibition.untitled') })}
+              </>
+            )}
           </p>
         )}
         {imp.status === 'error' && (

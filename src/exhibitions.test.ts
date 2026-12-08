@@ -5,6 +5,7 @@ import {
   dayCount,
   exhibitionDays,
   fromLegacy,
+  isArchivedLead,
   isUnassigned,
   mergeExhibitions,
   newExhibition,
@@ -94,4 +95,25 @@ test('削除した展示会のリード・展示会の無いリードは未分�
   assert.ok(isUnassigned({ exhibitionId: 'b', exhibition: 'B' }, [a, b]))
   assert.ok(isUnassigned({ exhibitionId: '', exhibition: '' }, [a, b]))
   assert.ok(!isUnassigned({ exhibitionId: '', exhibition: 'A' }, [a, b])) // 以前のリードは展示会名で判断
+})
+
+test('控えを書き出して削除した展示会のリードは表示しない。以前に削除した展示会のリードは未分類に出す', () => {
+  const base = { ...newExhibition('x'), name: '' }
+  const live = { ...base, id: 'live', name: 'LIVE' }
+  const archived = { ...base, id: 'arc', name: 'ARC', deleted: true, archived: true }
+  const old = { ...base, id: 'old', name: 'OLD', deleted: true }
+  const list = [live, archived, old]
+  const lead = (exhibitionId: string) => ({ exhibitionId, exhibition: '' })
+  assert.equal(isArchivedLead(lead('arc'), list), true)
+  assert.equal(isUnassigned(lead('arc'), list), false)
+  assert.equal(isArchivedLead(lead('old'), list), false)
+  assert.equal(isUnassigned(lead('old'), list), true)
+  assert.equal(isArchivedLead(lead('live'), list), false)
+  assert.equal(isUnassigned(lead('live'), list), false)
+})
+
+test('展示会の「控えを残して削除」の印は、削除済みの時だけ読み戻す', () => {
+  const e = newExhibition('e1')
+  assert.equal(parseExhibition({ ...e, deleted: true, archived: true })?.archived, true)
+  assert.equal(parseExhibition({ ...e, archived: true })?.archived, undefined)
 })

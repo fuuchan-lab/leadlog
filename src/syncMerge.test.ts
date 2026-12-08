@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LEAD_FILE_RE, mergeLead, ownLeads, parseLeadFile, serializeLeads } from './syncMerge.ts'
+import { newExhibition } from './exhibitions.ts'
+import { LEAD_FILE_RE, mergeLead, ownLeads, parseLeadFile, parsePackageExhibition, serializeLeads, serializePackage } from './syncMerge.ts'
 import { EMPTY_FIELDS, type Lead } from './types.ts'
 
 const author = (deviceId: string, member = '') => ({ deviceId, member, device: 'Android · Chrome' })
@@ -73,4 +74,15 @@ test('2台が別々に登録しても、どちらのリードも残る（端末�
     }
   }
   assert.deepEqual([...merged.keys()].sort(), ['a1', 'b1'])
+})
+
+test('控えのデータに展示会を入れ、読み込む時に取り出せる（リードは同期のファイルと同じ形のまま）', () => {
+  const ex = { ...newExhibition('ex-1'), name: 'SEMICON' }
+  const text = serializePackage([], ex)
+  assert.deepEqual(parseLeadFile(text), [])
+  assert.equal(parsePackageExhibition(text)?.name, 'SEMICON')
+  assert.equal(parsePackageExhibition(text)?.id, 'ex-1')
+  // 以前のバージョンの控え（展示会の情報が無い）
+  assert.equal(parsePackageExhibition(serializeLeads([])), null)
+  assert.equal(parsePackageExhibition('壊れた'), null)
 })
