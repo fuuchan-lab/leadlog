@@ -219,3 +219,28 @@ test('会社名の最後の長音（「デンソー」）は消さない', () =>
   assert.equal(extractFields(lines([['株式会社デンソー', 57]])).company, '株式会社デンソー')
   assert.equal(extractFields(lines([['株式会社サンプル ーー', 57]])).company, '株式会社サンプル')
 })
+
+test('姓に「部」が入った氏名（「阿部 晃博」）を、部署にしない', () => {
+  const line = (text: string, height = 30) => ({ text, height, confidence: 90 })
+  const f = extractFields([
+    line('阿部 晃博', 48),
+    line('エレクトロニクス事業部'),
+    line('リージョナルアカウント部'),
+    line('アプリケーションエンジニア'),
+    line('Tel 045-931-5725（本社・ホットライン）'),
+    line('akihiro.abe@trumpf.com'),
+    line('トルンプ株式会社', 32),
+    line('本 社'),
+    line('：〒226-0006 横浜市緑区白山1-18-2'),
+  ])
+  assert.equal(f.name, '阿部 晃博')
+  assert.equal(f.department, 'エレクトロニクス事業部')
+  assert.equal(f.company, 'トルンプ株式会社')
+})
+
+test('部署の後ろに氏名が続く行（「営業部 田中」）は、これまで通り部署の行とする', () => {
+  const line = (text: string, height = 30) => ({ text, height, confidence: 90 })
+  const f = extractFields([line('株式会社サンプル'), line('営業部 第一課'), line('服部 太郎', 48)])
+  assert.equal(f.department, '営業部 第一課')
+  assert.equal(f.name, '服部 太郎')
+})

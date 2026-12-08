@@ -7,7 +7,7 @@
  */
 import type { Worker } from 'tesseract.js'
 import { rotate90, type RGBAImage } from './document.ts'
-import type { Box } from './paddle.ts'
+import type { Found } from './paddle.ts'
 import { chooseName, extractWithNames, mergeMissing, type Extracted, type OcrLine } from './extract.ts'
 
 export interface OcrProgress {
@@ -122,14 +122,27 @@ const NAME_SIDE = 800
 /** 氏名が見つからない時に、さらに縮める大きさ（とても大きい字・筆文字の氏名） */
 const NAME_SIDE_SMALL = 560
 
-/** 補正した名刺の画像。color は保存する写真と同じカラー、gray は白黒にコントラストを広げたもの */
+/**
+ * 補正した名刺の画像。color は保存する写真と同じカラー。gray は白黒にコントラストを広げたもの
+ * （作るのに時間がかかるので、要る時にだけ作る。カラーで氏名を読めなかった時と、tesseract.js で読む時）
+ */
 export interface CardImages {
   color: RGBAImage
-  gray: RGBAImage
+  gray: () => RGBAImage
 }
 
-/** 向きを調べた時に探した、文字の場所（同じ画像を読む時に使い回す） */
-const foundBoxes = new WeakMap<RGBAImage, Box[]>()
+/** 向きを調べた時に探した、文字の場所と読んだ結果（同じ画像を読む時に使い回す） */
+const foundIn = new WeakMap<RGBAImage, Found>()
+
+/** 読み取りの準備を先に始めておく（名刺の範囲を合わせている間に済ませて、待ち時間を減らす）。失敗しても何もしない */
+export function warmOcr(): void {
+  void paddle()
+    .then(({ loadPaddle }) => loadPaddle())
+    .then(() => {
+      paddleReady = true
+    })
+    .catch(() => {})
+}
 
 /**
  * 名刺の向きを自動で直す（横倒し・逆さまに撮った名刺を、文字が読める向きに回す）。
@@ -141,12 +154,11 @@ export async function orientCard(images: CardImages, onProgress?: Listener): Pro
     const engine = await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
     paddleReady = true
     const { findRotation } = await import('./paddle.ts')
-    const { times, boxes } = await findRotation(engine, images.color)
-    if (times === 0) {
-      foundBoxes.set(images.color, boxes)
-      return images
-    }
-    return { color: rotate90(images.color, times), gray: rotate90(images.gray, times) }
+    const { times, image, found } = await findRotation(engine, images.color)
+    foundIn.set(image, found)
+    if (times === 0) return images
+    let gray: RGBAImage | null = null
+    return { color: image, gray: () => (gray ??= rotate90(images.gray(), times)) }
   } catch (e) {
     console.error('[orient]', e)
     return images
@@ -154,20 +166,26 @@ export async function orientCard(images: CardImages, onProgress?: Listener): Pro
 }
 
 /**
- * PaddleOCR で読む。まずカラーの画像を読み、氏名か会社名が見つからない時だけ、白黒の画像でも読んで補う
- * （色の薄い字・地の模様で読み落とした行は、コントラストを広げた白黒の方が読めることがある）
+ * PaddleOCR で読む。まずカラーの画像を読み、氏名が見つからない時だけ、白黒の画像でも読んで補う
+ * （色の薄い字・地の模様で読み落とした行は、コントラストを広げた白黒の方が読めることがある）。
+ * 白黒の画像は、文字の場所を探し直さず、カラーで見つけた場所を読む
  */
 async function recognizeWithPaddle(images: CardImages, onProgress?: Listener): Promise<{ text: string; fields: Extracted }> {
   const { loadPaddle } = await paddle()
   const engine = await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
   paddleReady = true
-  const { readLines } = await import('./paddle.ts')
+  const { detect, readLines } = await import('./paddle.ts')
   const recognizing = (progress: number) => onProgress?.({ phase: 'recognizing', progress })
-  const lines = await readLines(engine, images.color, recognizing, foundBoxes.get(images.color))
+  const found = foundIn.get(images.color) ?? { boxes: await detect(engine, images.color), read: new Map() }
+  const lines = await readLines(engine, images.color, recognizing, found)
   const base = extractWithNames(lines)
   let fields = base.fields
-  if (!fields.name || !fields.company) {
-    const next = extractWithNames(await readLines(engine, images.gray, recognizing))
+  if (!fields.name) {
+    const gray = images.gray()
+    const kx = gray.width / images.color.width
+    const ky = gray.height / images.color.height
+    const boxes = found.boxes.map((b) => ({ x0: b.x0 * kx, y0: b.y0 * ky, x1: b.x1 * kx, y1: b.y1 * ky }))
+    const next = extractWithNames(await readLines(engine, gray, recognizing, { boxes, read: new Map() }))
     fields = mergeMissing(fields, next.fields)
     fields.name = chooseName([base.names, next.names])
   }
@@ -176,7 +194,8 @@ async function recognizeWithPaddle(images: CardImages, onProgress?: Listener): P
 
 /**
  * 名刺を読み取って、項目を取り出す。
- * images を渡すと、PaddleOCR で読む。読み込めない・動かせない時は、以下の tesseract.js で読む。
+ * ふつうは PaddleOCR で読む。読み込めない・動かせない時は、以下の tesseract.js で読む
+ * （toCanvas は、白黒の画像をキャンバスにする関数。tesseract.js に渡す）。
  *
  * tesseract.js: 1回目は1段の文章として読む（PSM 4）。2回目は、縮めた画像を、文字がまばらに散った名刺向けの
  * 読み方（PSM 11）で読む（小さいのですぐ終わる）。氏名は、読み方を変えても同じに読めた候補を選ぶ
@@ -185,17 +204,16 @@ async function recognizeWithPaddle(images: CardImages, onProgress?: Listener): P
  * 氏名のほかの項目は、先に読めたものを優先し、空いている項目だけを後の結果で埋める
  */
 export async function recognizeCard(
-  image: HTMLCanvasElement,
+  images: CardImages,
+  toCanvas: (img: RGBAImage) => HTMLCanvasElement,
   onProgress?: Listener,
-  images?: CardImages,
 ): Promise<{ text: string; fields: Extracted }> {
-  if (images) {
-    try {
-      return await recognizeWithPaddle(images, onProgress)
-    } catch (e) {
-      console.error('[paddle-ocr]', e)
-    }
+  try {
+    return await recognizeWithPaddle(images, onProgress)
+  } catch (e) {
+    console.error('[paddle-ocr]', e)
   }
+  const image = toCanvas(images.gray())
   const first = await recognize(image, onProgress)
   const base = extractWithNames(first.lines)
   let fields = base.fields

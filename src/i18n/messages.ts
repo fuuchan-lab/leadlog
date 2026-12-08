@@ -12,7 +12,6 @@ export const ja = {
   // ヘッダー・アカウント
   'header.eyebrow': '展示会リード記録簿',
   'header.title': 'リードログ',
-  'header.back': '戻る',
   'nav.menu': 'メニュー',
   'nav.capture': '撮影・記録',
   'nav.list': 'データ一覧',
