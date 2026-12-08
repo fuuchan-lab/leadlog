@@ -4,7 +4,7 @@
  * 展示会場の回線が弱くても読み取れる（設定の「OCRの準備」で、事前にダウンロードしておける）。
  */
 import type { Worker } from 'tesseract.js'
-import { extractFields, mergeMissing, type Extracted, type OcrLine } from './extract.ts'
+import { chooseName, extractWithNames, mergeMissing, type Extracted, type OcrLine } from './extract.ts'
 
 export interface OcrProgress {
   /** 'loading' はデータの準備中、'recognizing' は読み取り中 */
@@ -89,20 +89,50 @@ export async function recognize(image: HTMLCanvasElement, onProgress?: Listener,
   }
 }
 
+/** 画像を、長辺が side になるように縮める */
+function shrink(image: HTMLCanvasElement, side: number): HTMLCanvasElement {
+  const s = Math.min(1, side / Math.max(image.width, image.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(image.width * s))
+  c.height = Math.max(1, Math.round(image.height * s))
+  const ctx = c.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(image, 0, 0, c.width, c.height)
+  return c
+}
+
+/** 氏名を読むために縮める大きさ（長辺）。OCR は大きすぎる字（氏名）を読み違えるので、縮めた画像でも読む */
+const NAME_SIDE = 800
+/** 氏名が見つからない時に、さらに縮める大きさ（とても大きい字・筆文字の氏名） */
+const NAME_SIDE_SMALL = 560
+
 /**
  * 名刺を読み取って、項目を取り出す。
- * ふつうは1回（PSM 4: 1段の文章として読む）で済ませる。氏名か会社名が見つからない時だけ、
- * 文字がまばらに散った名刺向けの読み方（PSM 11）でもう一度読み、空いている項目だけを埋める
+ * 1回目は1段の文章として読む（PSM 4）。2回目は、縮めた画像を、文字がまばらに散った名刺向けの読み方（PSM 11）で読む
+ * （小さいのですぐ終わる）。氏名は、読み方を変えても同じに読めた候補を選ぶ（大きな字・字の間を空けた氏名は、
+ * 1回の読み取りでは自信が低く出たり、行ごと落ちたりするため）。
+ * それでも氏名か会社名が見つからない時だけ、元の大きさ（PSM 11）と、さらに縮めた画像でも読む。
+ * 氏名のほかの項目は、先に読めたものを優先し、空いている項目だけを後の結果で埋める
  */
 export async function recognizeCard(image: HTMLCanvasElement, onProgress?: Listener): Promise<{ text: string; fields: Extracted }> {
   const first = await recognize(image, onProgress)
-  const fields = extractFields(first.lines)
-  if (fields.name && fields.company) return { text: first.text, fields }
-  try {
-    const second = await recognize(image, onProgress, true)
-    return { text: first.text, fields: mergeMissing(fields, extractFields(second.lines)) }
-  } catch (e) {
-    console.error('[ocr-second-pass]', e)
-    return { text: first.text, fields }
+  const base = extractWithNames(first.lines)
+  let fields = base.fields
+  const names = [base.names]
+  const again = async (source: HTMLCanvasElement) => {
+    const next = extractWithNames((await recognize(source, onProgress, true)).lines)
+    fields = mergeMissing(fields, next.fields)
+    names.push(next.names)
+    fields.name = chooseName(names)
   }
+  try {
+    await again(shrink(image, NAME_SIDE))
+    if (!fields.name || !fields.company) {
+      await again(image)
+      await again(shrink(image, NAME_SIDE_SMALL))
+    }
+  } catch (e) {
+    console.error('[ocr-more-passes]', e)
+  }
+  return { text: first.text, fields }
 }

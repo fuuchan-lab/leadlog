@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { extractFields, findAddress, findEmail, findPhone, mergeMissing, normalizeLine } from './extract.ts'
+import { chooseName, extractFields, extractWithNames, findAddress, findEmail, findPhone, mergeMissing, normalizeLine } from './extract.ts'
 
 const lines = (texts: [string, number][]) => texts.map(([text, height]) => ({ text, height }))
 
@@ -141,4 +141,60 @@ test('OCR の自信が低い行は、名前にしない', () => {
     { text: '鈴木 一郎', height: 36, confidence: 85 },
   ]
   assert.equal(extractFields(lines).name, '鈴木 一郎')
+})
+
+const ocr = (rows: [string, number, number][]) => rows.map(([text, height, confidence]) => ({ text, height, confidence }))
+
+test('1文字ずつ空けて書いた氏名は、空白を詰める', () => {
+  assert.equal(normalizeLine('秋 田 光 生'), '秋田光生')
+  assert.equal(normalizeLine('原 史 泰'), '原史泰')
+  assert.equal(normalizeLine('山田 太郎'), '山田 太郎')
+})
+
+test('拠点・肩書きの行（東京支社・上席主幹）は氏名にしない', () => {
+  const r = extractFields(
+    ocr([
+      ['素子戦略室', 54, 92],
+      ['担当次長', 53, 94],
+      ['株式会社サンプル', 50, 90],
+      ['東京 支社', 50, 96],
+      ['〒105-0004 東京都港区新橋4-3-1', 42, 93],
+    ]),
+  )
+  assert.equal(r.name, '')
+  assert.equal(r.title, '担当次長')
+  assert.equal(extractFields(ocr([['上席 主幹', 59, 87]])).name, '')
+})
+
+test('ロゴ・QR コードの読み違い（大文字だけの短い語・「回」）は氏名にしない', () => {
+  assert.equal(extractFields(ocr([['EME NY', 120, 80]])).name, '')
+  assert.equal(extractFields(ocr([['回第菩回', 120, 80]])).name, '')
+})
+
+test('OCR の自信が低い氏名でも、隣にメールアドレスと合うローマ字があれば使う', () => {
+  const r = extractFields(
+    ocr([
+      ['秋 田 光 生', 119, 0],
+      ['Mitsuo Akita', 63, 88],
+      ['東京 支社', 50, 96],
+      ['mitsuo.akita@example.com', 50, 80],
+    ]),
+  )
+  assert.equal(r.name, '秋田光生')
+})
+
+test('OCR の自信が低い氏名は、読み方を変えても同じに読めた時だけ使う', () => {
+  const first = extractWithNames(ocr([['中 澤 正志', 229, 36], ['株式会社サンプル', 53, 94]]))
+  assert.equal(first.fields.name, '') // 1回の読み取りだけでは使わない
+  const second = extractWithNames(ocr([['中 澤 正志', 56, 44], ['上品', 40, 20]]))
+  assert.equal(chooseName([first.names, second.names]), '中澤正志')
+  // 読み方を変えると別の文字になるごみは、使わない
+  const junk = extractWithNames(ocr([['下 の', 70, 0]]))
+  assert.equal(chooseName([junk.names, extractWithNames(ocr([['上品', 40, 20]])).names]), '')
+})
+
+test('姓だけ読めた候補より、姓と名がそろった候補を選ぶ', () => {
+  const a = extractWithNames(ocr([['堀口 桜子', 131, 58]]))
+  const b = extractWithNames(ocr([['堀口', 123, 88], ['桜 子', 57, 59]]))
+  assert.equal(chooseName([a.names, b.names]), '堀口 桜子')
 })
