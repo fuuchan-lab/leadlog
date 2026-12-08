@@ -82,13 +82,29 @@ test('登録者別は、同じ登録者名なら別の端末の分もまとめ�
   )
 })
 
-test('今日の件数は、会期外の日でも、今日登録した件数を数える', () => {
-  const leads = [lead('1', new Date(2026, 9, 20, 9, 0)), lead('2', new Date(2026, 9, 20, 23, 59)), lead('3', new Date(2026, 9, 19, 12, 0))]
+test('会期の前後のものは、今日・時間帯別の集計に入れず、前・後の件数として数える（累計には入れる）', () => {
+  // 会期は 10/7〜10/9。10/1 はテスト、10/20 は後からの追加
+  const leads = [
+    lead('1', new Date(2026, 9, 1, 12, 0)),
+    lead('2', new Date(2026, 9, 20, 9, 0)),
+    lead('3', new Date(2026, 9, 20, 23, 59)),
+    lead('4', new Date(2026, 9, 8, 11, 0)),
+  ]
   const d = buildDashboard(leads, ex, new Date(2026, 9, 20, 15).getTime())
   assert.equal(d.todayIndex, null)
-  assert.equal(d.today, 2)
-  assert.equal(d.total, 3)
-  assert.equal(d.inPeriod, 0)
+  assert.equal(d.today, 0)
+  assert.equal(d.before, 1)
+  assert.equal(d.after, 2)
+  assert.equal(d.total, 4)
+  assert.equal(d.inPeriod, 1)
+})
+
+test('会期の後に追加したものも、来場日時を会期中に直せば、集計に入る', () => {
+  const added = { ...lead('1', new Date(2026, 9, 20, 9, 0)), metAt: new Date(2026, 9, 8, 14, 0).getTime() }
+  const d = buildDashboard([added], ex, new Date(2026, 9, 20, 15).getTime())
+  assert.equal(d.after, 0)
+  assert.equal(d.inPeriod, 1)
+  assert.equal(d.perDay[1], 1)
 })
 
 test('メールアドレス・氏名と会社名が同じリードを、重複の可能性として見つける', () => {

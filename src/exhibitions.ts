@@ -66,6 +66,17 @@ export function newExhibition(id: string, now = new Date()): Exhibition {
   }
 }
 
+/**
+ * 日時が、会期の前・会期中・会期の後のどれか。
+ * 会期の前に登録したものはテスト、後に登録したものは後からの追加であることが多いので、日時の集計には入れない
+ */
+export function periodOf(ts: number, ex: Pick<Exhibition, 'startDate' | 'endDate'>): 'before' | 'in' | 'after' {
+  const start = parseDate(ex.startDate)
+  if (ts < start.getTime()) return 'before'
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + Math.min(MAX_DAYS, dayCount(ex))).getTime()
+  return ts < end ? 'in' : 'after'
+}
+
 /** 会期の日数 */
 export function dayCount(ex: Pick<Exhibition, 'startDate' | 'endDate'>): number {
   const ms = parseDate(ex.endDate).getTime() - parseDate(ex.startDate).getTime()

@@ -96,6 +96,7 @@ function Dashboard({ leads, ex, importance }: { leads: Lead[]; ex: Exhibition; i
         </Suspense>
       )}
       {d.outside > 0 && <p className="muted small">{t('dash.outside', { n: d.outside })}</p>}
+      {d.before + d.after > 0 && <p className="muted small">{t('dash.offPeriod', { before: d.before, after: d.after })}</p>}
 
       {d.total > 0 && (
         <div className="breakdown">

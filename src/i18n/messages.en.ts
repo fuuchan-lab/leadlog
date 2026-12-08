@@ -72,6 +72,9 @@ export const en: Record<MessageKey, string> = {
   'dash.byImportance': 'By priority',
   'dash.byMember': 'By member',
   'dash.outside': '{n} outside opening hours',
+  'dash.offPeriod': '{before} before and {after} after the show dates are not counted in "Today" or the hourly chart. For leads added afterwards, edit the visit date and time in the list to count them.',
+  'list.beforePeriod': 'Before show',
+  'list.afterPeriod': 'After show',
   'dash.unrated': 'Unrated',
   'chart.title': 'Leads by hour',
   'chart.day': 'Day {n}',
@@ -392,4 +395,5 @@ export const en: Record<MessageKey, string> = {
   'xlsx.colHour': 'Hour',
   'xlsx.colTotal': 'Total',
   'xlsx.outside': '* {n} lead(s) outside opening hours are not included',
+  'xlsx.offPeriod': '* {before} lead(s) before and {after} after the show dates are not included',
 }

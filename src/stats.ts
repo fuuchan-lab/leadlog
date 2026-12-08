@@ -1,5 +1,5 @@
 /** ダッシュボードの集計。ブラウザ機能に依存しない（テストできる） */
-import { belongsTo, exhibitionDays, type Exhibition } from './exhibitions.ts'
+import { belongsTo, exhibitionDays, periodOf, type Exhibition } from './exhibitions.ts'
 import type { Lead } from './types.ts'
 
 const DAY = 24 * 60 * 60_000
@@ -16,8 +16,11 @@ export interface HourRow {
 export interface Dashboard {
   /** 累計（この展示会のリードの全件数。会期の前後に登録したものも含む） */
   total: number
-  /** 今日（端末の今日の 0時から今まで）に登録した件数。会期中かどうかは問わない */
+  /** 今日（端末の今日の 0時から今まで）の件数。今日が会期中の時だけ数える（会期の前後のものは、日時の集計に入れない） */
   today: number
+  /** 会期の前の日時のもの（テストで登録したものが多い）・会期の後の日時のもの（後から追加したものが多い）の件数。日時の集計には入れない */
+  before: number
+  after: number
   /** 会期中の件数（時間帯別のグラフの対象） */
   inPeriod: number
   /** 今日が会期の何日目か（会期外なら null） */
@@ -63,13 +66,14 @@ export function buildDashboard(leads: Lead[], ex: Exhibition, now = Date.now()):
   const tomorrowStart = new Date(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() + 1).getTime()
   let today = 0
   let inPeriod = 0
+  let before = 0
+  let after = 0
 
   for (const l of leads) {
     if (!belongsTo(l, ex)) continue
     const at = l.metAt || l.createdAt
     // 累計・重要度別・登録者別は、この展示会のリードすべて
     total++
-    if (at >= todayStart.getTime() && at < tomorrowStart) today++
     byImportance.set(l.importance, (byImportance.get(l.importance) ?? 0) + 1)
     // 登録者名があれば名前でまとめる（別の端末で登録した分も同じ人として数える）。
     // 名前が無い端末は、別人が混ざらないよう端末ごとに分ける
@@ -81,8 +85,14 @@ export function buildDashboard(leads: Lead[], ex: Exhibition, now = Date.now()):
     members.set(key, m)
     // 時間帯別のグラフは、会期中のものだけ
     const d = dayIndexOf(at)
-    if (d < 0) continue
+    if (d < 0) {
+      const period = periodOf(at, ex)
+      if (period === 'before') before++
+      else if (period === 'after') after++
+      continue
+    }
     inPeriod++
+    if (at >= todayStart.getTime() && at < tomorrowStart) today++
     perDay[d]++
     const hour = new Date(at).getHours()
     const row = rows.find((r) => r.hour === hour)
@@ -96,6 +106,8 @@ export function buildDashboard(leads: Lead[], ex: Exhibition, now = Date.now()):
   return {
     total,
     today,
+    before,
+    after,
     inPeriod,
     todayIndex: todayIndex >= 0 ? todayIndex : null,
     rows,
