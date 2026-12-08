@@ -592,25 +592,6 @@ textarea.sticky::placeholder {
   border-radius: 10px;
 }
 
-/* 歯車アイコンの立体感（影）と、押した時の回転 */
-.gear {
-  display: block;
-  margin: 0 auto;
-  filter: drop-shadow(0 2px 1.5px rgba(0, 0, 0, 0.4));
-  transition: transform 0.4s ease;
-}
-
-.icon-button:hover .gear,
-.icon-button:focus-visible .gear {
-  transform: rotate(45deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gear {
-    transition: none;
-  }
-}
-
 /* タイトルの左のアプリアイコン。文字と同じくらいの大きさ */
 .brand {
   display: flex;
