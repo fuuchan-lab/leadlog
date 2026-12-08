@@ -4,7 +4,7 @@ import { isDesktop } from '../device.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import type { Quad, RGBAImage } from '../scan/document.ts'
 import type { Extracted } from '../scan/extract.ts'
-import type { OcrProgress } from '../scan/ocr.ts'
+import type { CardImages, OcrProgress } from '../scan/ocr.ts'
 import { CameraModal, ScanModal } from '../components/lazyScan.ts'
 
 // 読み取りの部品（画像の補正・OCR・カメラや範囲を合わせる画面）は、名刺を読み取る時だけ読み込む。
@@ -95,13 +95,24 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     setStage({ kind: 'processing' })
     // 補正の計算で画面が固まる前に、「補正しています」を表示させる
     await new Promise((r) => setTimeout(r, 30))
+    // AI が使える時（API キーがあり、ネットにつながっている）は AI で読み取る
+    const useAi = Boolean(aiKey) && navigator.onLine
     // 保存する写真はカラー、OCR には白黒の書類風画像を使う
     let ocrCanvas: HTMLCanvasElement
+    let images: CardImages
     let photo: Blob
     try {
       const { canvasToJpeg, makeDocument, toCanvas } = await scanImage()
-      const doc = makeDocument(image, quad, rotation)
+      let doc: CardImages = makeDocument(image, quad, rotation)
+      // 向きを手で回していない時は、文字が読める向きに自動で回す（横倒し・逆さまに撮った名刺）。
+      // AI で読む時は、AI が向きに関わらず読めるので、読み取り用のデータを読み込んでまでは行わない
+      if (rotation === 0 && !useAi) {
+        setStage({ kind: 'ocr', progress: { phase: 'loading', progress: 0 } })
+        const { orientCard } = await ocr()
+        doc = await orientCard(doc, (progress) => progress.phase === 'loading' && setStage({ kind: 'ocr', progress }))
+      }
       ocrCanvas = toCanvas(doc.gray)
+      images = doc
       photo = await canvasToJpeg(toCanvas(doc.color))
       onPhoto(photo)
     } catch (e) {
@@ -114,7 +125,7 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     // AI が使える時（API キーがあり、ネットにつながっている）は AI で読み取る。
     // 使えなかったら、端末の中の OCR で読み取る（その理由は知らせる）
     let fellBack: string | null = null
-    if (aiKey && navigator.onLine) {
+    if (useAi) {
       setStage({ kind: 'ai' })
       try {
         // AI の部品（SDK）は大きいので、使う時に読み込む
@@ -132,7 +143,7 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     setStage({ kind: 'ocr', progress: { phase: 'loading', progress: 0 } })
     try {
       const { recognizeCard } = await ocr()
-      const result = await recognizeCard(ocrCanvas, (progress) => setStage({ kind: 'ocr', progress }))
+      const result = await recognizeCard(ocrCanvas, (progress) => setStage({ kind: 'ocr', progress }), images)
       onOcr(result.text, result.fields)
       onMessage({ kind: 'ok', text: fellBack ? `${fellBack} ${done}` : done })
     } catch (e) {

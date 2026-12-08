@@ -70,6 +70,22 @@ export function otsuThreshold(gray: Uint8Array): number {
 /** 名刺（91×55mm）の縦横比。長辺÷短辺 */
 const CARD_ASPECT = 91 / 55
 
+/** 四角形の中が1色の紙らしいほど加点する重み・四角形のすぐ外も同じ紙の色の時（名刺の内側を囲んだ時）に減点する重み */
+const W_PAPER = 0.5
+const W_LEAK = 0.3
+const GROW_SCORE = 0.12
+/** 四隅の角度が直角から外れている分（度）の減点。名刺は長方形なので、斜めから撮っても直角に近い */
+const W_SKEW = 0.01
+/** 直線から作った四角形のうち、紙らしさまで調べる数（輪郭との重なりの良い順） */
+const LINE_QUADS_KEEP = 100
+
+interface Candidate {
+  quad: Quad
+  score: number
+  area: number
+  support: { mean: number; min: number }
+}
+
 export function detectDocument(img: RGBAImage): Quad | null {
   const { width, height } = img
   const gray = toGray(img)
@@ -105,7 +121,24 @@ export function detectDocument(img: RGBAImage): Quad | null {
   // 輪郭と重なっているかを見る時の、輪郭の強さの基準（背景の模様より強い、はっきりした輪郭）
   const supportThreshold = Math.max(10, percentileOf(grad.mag, 0.8))
 
-  const candidates: { quad: Quad; score: number; area: number; support: { mean: number; min: number } }[] = []
+  const candidates: Candidate[] = []
+  /** 輪郭との重なりと形だけの点数（軽い計算） */
+  const rough = (quad: Quad) => {
+    // 四辺が輪郭に重なっている割合（いちばん弱い辺も重視する）
+    const support = edgeSupport(quad, grad.mag, width, height, supportThreshold)
+    // 名刺（91×55mm）の縦横比に近いほど加点する。バッジなど比率が違う場合もあるので、決めつけすぎない強さにする。
+    // 背景をぼかすカメラの効果などで、人の腕や輪郭が輪郭検出の候補に混ざった時、名刺らしくない細長い形を選びにくくする
+    const w = (dist(quad[0], quad[1]) + dist(quad[3], quad[2])) / 2
+    const h = (dist(quad[0], quad[3]) + dist(quad[1], quad[2])) / 2
+    const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h))
+    const aspectFit = 1 / (1 + Math.abs(aspect - CARD_ASPECT))
+    return { support, score: support.mean * 0.6 + support.min * 0.4 + aspectFit * 0.4 - skewOf(quad) * W_SKEW }
+  }
+  const add = (quad: Quad, rect: number, r = rough(quad)) => {
+    const paper = paperLike(img, quad)
+    const score = r.score + rect * 0.3 + paper.inside * W_PAPER - paper.leak * W_LEAK
+    candidates.push({ quad, score, area: quadArea(quad), support: r.support })
+  }
   for (const raw of masks) {
     // 名刺の縁まである文字などの小さなすき間を埋めてから（閉じる）、
     // 細いつながり（名刺と背景の境目のかすれ・影）を切り、小さな点を消す（開く）
@@ -121,17 +154,11 @@ export function detectDocument(img: RGBAImage): Quad | null {
     // かたまりの面積と四角形の面積が近いほど「四角らしい」
     const rect = Math.min(found.area, qa) / Math.max(found.area, qa)
     if (rect < 0.8) continue
-    // 四辺が輪郭に重なっている割合（いちばん弱い辺も重視する）
-    const support = edgeSupport(quad, grad.mag, width, height, supportThreshold)
-    // 名刺（91×55mm）の縦横比に近いほど加点する。バッジなど比率が違う場合もあるので、決めつけすぎない強さにする。
-    // 背景をぼかすカメラの効果などで、人の腕や輪郭が輪郭検出の候補に混ざった時、名刺らしくない細長い形を選びにくくする
-    const w = (dist(quad[0], quad[1]) + dist(quad[3], quad[2])) / 2
-    const h = (dist(quad[0], quad[3]) + dist(quad[1], quad[2])) / 2
-    const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h))
-    const aspectFit = 1 / (1 + Math.abs(aspect - CARD_ASPECT))
-    const score = support.mean * 0.6 + support.min * 0.4 + rect * 0.3 + aspectFit * 0.4
-    candidates.push({ quad, score, area: qa, support })
+    add(quad, rect)
   }
+  // 4. まっすぐな輪郭（直線）を4本組み合わせた四角形。手で持った名刺や、ごちゃごちゃした背景では、
+  // 名刺と手・背景がひとかたまりになって上の3通りでは分けられないが、名刺の縁はまっすぐなので見つけられる
+  for (const quad of lineQuads(grad, width, height, supportThreshold, LINE_QUADS_KEEP)) add(quad, 1)
   if (candidates.length === 0) return null
   candidates.sort((a, b) => b.score - a.score)
   let best = candidates[0]
@@ -141,10 +168,276 @@ export function detectDocument(img: RGBAImage): Quad | null {
     const grow = c.area / best.area
     if (grow < 1.02 || grow > 1.35) continue
     if (c.support.mean < 0.8 || c.support.min < 0.6) continue
+    if (c.score < best.score - GROW_SCORE) continue
     if (!best.quad.every((p) => insideQuad(c.quad, p, Math.sqrt(best.area) * 0.02))) continue
     best = c
   }
   return best.quad
+}
+
+/**
+ * 四角形の中が、名刺の紙らしい（ほぼ1色の地に、文字が少し）か。
+ * inside は、中の画素のうち、地の色（中の色の真ん中）に近いものの割合。手や背景まで囲んだ四角形では低くなる。
+ * leak は、四角形のすぐ外の画素のうち、中の地の色に近いものの割合。名刺の内側（文字の行など）を囲んだ四角形では高くなる
+ */
+function paperLike(img: RGBAImage, q: Quad): { inside: number; leak: number } {
+  const { data, width, height } = img
+  const N = 14
+  // 四角形の中の位置（u, v は 0〜1。外は 0 より小さい・1 より大きい）の色
+  const at = (u: number, v: number): [number, number, number] | null => {
+    const tx = q[0].x + (q[1].x - q[0].x) * u
+    const ty = q[0].y + (q[1].y - q[0].y) * u
+    const bx = q[3].x + (q[2].x - q[3].x) * u
+    const by = q[3].y + (q[2].y - q[3].y) * u
+    const x = Math.round(tx + (bx - tx) * v)
+    const y = Math.round(ty + (by - ty) * v)
+    if (x < 0 || y < 0 || x >= width || y >= height) return null
+    const p = (y * width + x) * 4
+    return [data[p], data[p + 1], data[p + 2]]
+  }
+  const inner: [number, number, number][] = []
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const c = at(0.06 + (0.88 * i) / (N - 1), 0.06 + (0.88 * j) / (N - 1))
+      if (c) inner.push(c)
+    }
+  }
+  if (inner.length === 0) return { inside: 0, leak: 0 }
+  const median = (k: number) => {
+    const v = inner.map((c) => c[k]).sort((a, b) => a - b)
+    return v[v.length >> 1]
+  }
+  const m = [median(0), median(1), median(2)]
+  const near = (c: [number, number, number]) => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2]) < 45
+  const inside = inner.filter(near).length / inner.length
+  let out = 0
+  let outNear = 0
+  for (let i = 0; i < N * 2; i++) {
+    const t = (i + 0.5) / (N * 2)
+    for (const c of [at(t, -0.07), at(t, 1.07), at(-0.07, t), at(1.07, t)]) {
+      if (!c) continue
+      out++
+      if (near(c)) outNear++
+    }
+  }
+  return { inside, leak: out === 0 ? 0 : outNear / out }
+}
+
+interface Line {
+  /** 直線に直角な向き（cos, sin）と、原点からの距離。直線上の点は x·c + y·s = rho */
+  c: number
+  s: number
+  rho: number
+  /** 向き（度。0〜179） */
+  deg: number
+  votes: number
+}
+
+/** 直線の数の上限（多いほど組み合わせが増えて遅くなる） */
+const MAX_LINES = 60
+/** 票を入れる向きの幅（度）。縁がぎざぎざ・ぼやけていると変わり目の向きがばらつくので、前後に広げて入れる */
+const VOTE_SPREAD = 8
+
+/**
+ * まっすぐな輪郭を探す（ハフ変換）。輪郭の各画素が、その変わり目の向きに合う直線に票を入れ、票の多い直線を選ぶ
+ */
+function findLines(grad: { mag: Float32Array; gx: Float32Array; gy: Float32Array }, width: number, height: number): Line[] {
+  const { mag, gx, gy } = grad
+  const diag = Math.ceil(Math.hypot(width, height))
+  const R = 2 * diag + 1
+  const acc = new Float32Array(180 * R)
+  const cos = new Float32Array(180)
+  const sin = new Float32Array(180)
+  for (let t = 0; t < 180; t++) {
+    cos[t] = Math.cos((t * Math.PI) / 180)
+    sin[t] = Math.sin((t * Math.PI) / 180)
+  }
+  const threshold = Math.max(6, percentileOf(mag, 0.7))
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x
+      const m = mag[i]
+      if (m <= threshold) continue
+      const t0 = Math.round((Math.atan2(gy[i], gx[i]) * 180) / Math.PI)
+      const weight = Math.min(m, 60)
+      for (let d = -VOTE_SPREAD; d <= VOTE_SPREAD; d++) {
+        const t = (((t0 + d) % 180) + 180) % 180
+        acc[t * R + Math.round(x * cos[t] + y * sin[t]) + diag] += weight
+      }
+    }
+  }
+  // 票の多い順に、すでに選んだ直線と近いものを除きながら選ぶ
+  const cells: number[] = []
+  let top = 0
+  for (let i = 0; i < acc.length; i++) if (acc[i] > top) top = acc[i]
+  const floor = Math.max(top * 0.05, Math.min(width, height) * 0.15 * 10)
+  for (let i = 0; i < acc.length; i++) if (acc[i] >= floor) cells.push(i)
+  cells.sort((a, b) => acc[b] - acc[a])
+  const lines: Line[] = []
+  for (const cell of cells) {
+    const deg = Math.floor(cell / R)
+    const rho = (cell % R) - diag
+    const close = lines.some((l) => {
+      let dd = Math.abs(l.deg - deg)
+      let r = rho
+      if (dd > 90) {
+        // 0° と 179° は隣どうし（距離の符号が逆になる）
+        dd = 180 - dd
+        r = -rho
+      }
+      return dd < 7 && Math.abs(l.rho - r) < 6
+    })
+    if (close) continue
+    lines.push({ c: cos[deg], s: sin[deg], rho, deg, votes: acc[cell] })
+    if (lines.length >= MAX_LINES) break
+  }
+  // 票の升目（1度・1画素きざみ）より細かく合わせ直す: 直線のすぐそばの輪郭の画素に、直線を当てはめる
+  const edge: number[] = []
+  for (let i = 0; i < mag.length; i++) if (mag[i] > threshold) edge.push(i)
+  return lines.map((l) => {
+    let n = 0
+    let mx = 0
+    let my = 0
+    let sxx = 0
+    let syy = 0
+    let sxy = 0
+    for (const i of edge) {
+      const x = i % width
+      const y = (i - x) / width
+      if (Math.abs(x * l.c + y * l.s - l.rho) > 2) continue
+      // 変わり目の向きが直線に直角に近い画素だけ（交わる別の輪郭を除く）
+      const m = Math.hypot(gx[i], gy[i]) || 1
+      if (Math.abs(gx[i] * l.c + gy[i] * l.s) / m < 0.85) continue
+      const w = Math.min(mag[i], 60)
+      n += w
+      mx += x * w
+      my += y * w
+      sxx += x * x * w
+      syy += y * y * w
+      sxy += x * y * w
+    }
+    if (n === 0) return l
+    mx /= n
+    my /= n
+    // 点の並びの向き（主成分）に直角な向きが、直線の法線
+    const along = 0.5 * Math.atan2(2 * (sxy / n - mx * my), sxx / n - mx * mx - (syy / n - my * my))
+    let c = -Math.sin(along)
+    let s2 = Math.cos(along)
+    if (s2 < 0 || (s2 === 0 && c < 0)) {
+      c = -c
+      s2 = -s2
+    }
+    // 大きく向きが変わる（当てはめの失敗）時は、元のまま
+    if (Math.abs(c * l.c + s2 * l.s) < 0.99) return l
+    let deg = Math.round((Math.atan2(s2, c) * 180) / Math.PI)
+    if (deg >= 180) deg -= 180
+    return { c, s: s2, rho: mx * c + my * s2, deg, votes: l.votes }
+  })
+}
+
+function crossLines(a: Line, b: Line): Point | null {
+  const den = a.c * b.s - a.s * b.c
+  if (Math.abs(den) < 1e-6) return null
+  return { x: (a.rho * b.s - b.rho * a.s) / den, y: (a.c * b.rho - b.c * a.rho) / den }
+}
+
+/** 2本の直線の向きの差（0〜90 度） */
+function angleBetween(a: Line, b: Line): number {
+  const d = Math.abs(a.deg - b.deg)
+  return d > 90 ? 180 - d : d
+}
+
+/**
+ * 直線を4本（向かい合う2本ずつ）組み合わせた四角形のうち、名刺らしい形で、写真の中央を囲むもの。
+ * 四辺が輪郭に重なっている割合の高い順に、keep 個まで返す。
+ * 組み合わせが多い（数千〜数万）ので、直線ごとに「輪郭に重なっている所」を先に調べておき、辺ごとの割合は引き算で求める
+ */
+function lineQuads(
+  grad: { mag: Float32Array; gx: Float32Array; gy: Float32Array },
+  width: number,
+  height: number,
+  threshold: number,
+  keep: number,
+): Quad[] {
+  const lines = findLines(grad, width, height)
+  const center = { x: width / 2, y: height / 2 }
+  const minSide = Math.min(width, height)
+  const diag = Math.ceil(Math.hypot(width, height))
+  // 直線に沿った位置 t（-diag〜diag）までに、輪郭に重なっている画素がいくつあるか
+  const hits = lines.map((l) => {
+    const sum = new Uint16Array(2 * diag + 2)
+    for (let t = -diag; t <= diag; t++) {
+      const x = l.c * l.rho - l.s * t
+      const y = l.s * l.rho + l.c * t
+      let hit = 0
+      if (x >= 0 && y >= 0 && x < width && y < height) {
+        for (let o = -2; o <= 2 && !hit; o++) {
+          const xx = Math.round(x + l.c * o)
+          const yy = Math.round(y + l.s * o)
+          if (xx >= 0 && yy >= 0 && xx < width && yy < height && grad.mag[yy * width + xx] > threshold) hit = 1
+        }
+      }
+      sum[t + diag + 1] = sum[t + diag] + hit
+    }
+    return sum
+  })
+  /** 直線 k の上の、点 a から点 b までのうち、輪郭に重なっている割合 */
+  const sideSupport = (k: number, a: Point, b: Point) => {
+    const l = lines[k]
+    const clamp = (t: number) => Math.max(0, Math.min(2 * diag + 1, Math.round(t) + diag))
+    const ta = clamp(-l.s * a.x + l.c * a.y)
+    const tb = clamp(-l.s * b.x + l.c * b.y)
+    const lo = Math.min(ta, tb)
+    const hi = Math.max(ta, tb)
+    return hi - lo < 4 ? 0 : (hits[k][hi] - hits[k][lo]) / (hi - lo)
+  }
+  // 向かい合う2本（ほぼ平行で、中央をはさむ）
+  const pairs: [number, number][] = []
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const a = lines[i]
+      const b = lines[j]
+      if (angleBetween(a, b) > 20) continue
+      const da = a.c * center.x + a.s * center.y - a.rho
+      // b の向きを a にそろえてから、中央がどちら側にあるかを比べる
+      const flip = a.c * b.c + a.s * b.s < 0 ? -1 : 1
+      const db = (b.c * center.x + b.s * center.y - b.rho) * flip
+      if (da * db >= 0) continue
+      if (Math.abs(da) + Math.abs(db) < minSide * 0.2) continue
+      pairs.push([i, j])
+    }
+  }
+  const found: { quad: Quad; score: number }[] = []
+  for (let i = 0; i < pairs.length; i++) {
+    for (let j = i + 1; j < pairs.length; j++) {
+      const [a1, a2] = pairs[i]
+      const [b1, b2] = pairs[j]
+      if (angleBetween(lines[a1], lines[b1]) < 60 || angleBetween(lines[a2], lines[b2]) < 60) continue
+      if (angleBetween(lines[a1], lines[b2]) < 60 || angleBetween(lines[a2], lines[b1]) < 60) continue
+      const p1 = crossLines(lines[a1], lines[b1])
+      const p2 = crossLines(lines[b1], lines[a2])
+      const p3 = crossLines(lines[a2], lines[b2])
+      const p4 = crossLines(lines[b2], lines[a1])
+      if (!p1 || !p2 || !p3 || !p4) continue
+      const s1 = sideSupport(b1, p1, p2)
+      const s2 = sideSupport(a2, p2, p3)
+      const s3 = sideSupport(b2, p3, p4)
+      const s4 = sideSupport(a1, p4, p1)
+      const min = Math.min(s1, s2, s3, s4)
+      // 輪郭に重なっていない辺がある四角形は、名刺ではない
+      if (min < 0.3) continue
+      const quad = orderQuad([p1, p2, p3, p4])
+      if (!plausibleQuad(quad, width, height)) continue
+      const ratio = quadArea(quad) / (width * height)
+      if (ratio < 0.08 || ratio > 0.95) continue
+      const w = (dist(quad[0], quad[1]) + dist(quad[3], quad[2])) / 2
+      const h = (dist(quad[0], quad[3]) + dist(quad[1], quad[2])) / 2
+      const aspect = Math.max(w, h) / Math.max(1, Math.min(w, h))
+      found.push({ quad, score: (s1 + s2 + s3 + s4) * 0.15 + min * 0.4 + 0.4 / (1 + Math.abs(aspect - CARD_ASPECT)) })
+    }
+  }
+  found.sort((a, b) => b.score - a.score)
+  return found.slice(0, keep).map((f) => f.quad)
 }
 
 /** 点 p が四角形 q の内側（tolerance だけ外にはみ出してもよい）にあるか */
@@ -164,10 +457,13 @@ function insideQuad(q: Quad, p: Point, tolerance: number): boolean {
  * 色の変わり目の強さ（0〜255 程度）。赤・緑・青のそれぞれで 3×3 のぼかしの後に Sobel フィルターをかけ、
  * いちばん強いものを使う（明るさが同じでも色が違う境目、例えば青い帯と暗い机の境目も見つけられるように）
  */
-export function gradients(img: RGBAImage): { mag: Float32Array } {
+export function gradients(img: RGBAImage): { mag: Float32Array; gx: Float32Array; gy: Float32Array } {
   const { data, width, height } = img
   const n = width * height
   const mag = new Float32Array(n)
+  // 変わり目の向き（いちばん強い色のもの）。直線を探す時に使う
+  const gx = new Float32Array(n)
+  const gy = new Float32Array(n)
   const channel = new Uint8Array(n)
   for (let c = 0; c < 3; c++) {
     for (let i = 0; i < n; i++) channel[i] = data[i * 4 + c]
@@ -186,11 +482,15 @@ export function gradients(img: RGBAImage): { mag: Float32Array } {
         const sx = cc + 2 * f + k - (a + 2 * d + g)
         const sy = g + 2 * h + k - (a + 2 * b + cc)
         const m = Math.hypot(sx, sy) / 4
-        if (m > mag[i]) mag[i] = m
+        if (m > mag[i]) {
+          mag[i] = m
+          gx[i] = sx
+          gy[i] = sy
+        }
       }
     }
   }
-  return { mag }
+  return { mag, gx, gy }
 }
 
 function percentileOf(values: Float32Array, q: number): number {
@@ -234,6 +534,19 @@ function reachableFromBorder(walls: Uint8Array, width: number, height: number): 
     if (y < height - 1) seed(i + width)
   }
   return out
+}
+
+/** 四隅の角度が、直角からどれだけ外れているか（度。4つの平均） */
+function skewOf(q: Quad): number {
+  let sum = 0
+  for (let i = 0; i < 4; i++) {
+    const a = q[(i + 3) % 4]
+    const b = q[i]
+    const c = q[(i + 1) % 4]
+    const cos = ((a.x - b.x) * (c.x - b.x) + (a.y - b.y) * (c.y - b.y)) / (dist(a, b) * dist(c, b) || 1)
+    sum += Math.abs((Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI - 90)
+  }
+  return sum / 4
 }
 
 /** 名刺らしい四角形か（角度が極端でない・細長すぎない・写真からはみ出していない） */
@@ -290,6 +603,9 @@ function edgeSupport(q: Quad, mag: Float32Array, width: number, height: number, 
  * いちばん強い所を探し、その点の並びに直線を当てはめ、隣り合う辺の直線の交点を新しい四隅とする。
  * うまく当てはまらない辺は、元のまま
  */
+/** 合わせ直した辺の向きが、元の辺からこれより大きく（6度）変わったら採らない */
+const REFINE_MIN_COS = Math.cos((6 * Math.PI) / 180)
+
 export function refineQuad(img: RGBAImage, quad: Quad): Quad {
   const { width, height } = img
   const { mag } = gradients(img)
@@ -332,7 +648,9 @@ export function refineQuad(img: RGBAImage, quad: Quad): Quad {
       const o = k2 - range
       pts.push({ x: cx + nx * o, y: cy + ny * o })
     }
-    lines.push(pts.length >= 6 ? fitLine(pts) : null)
+    const line = pts.length >= 6 ? fitLine(pts) : null
+    // 元の辺から向きが大きく変わる時は、名刺の縁ではなく、背景の別の輪郭に引っ張られている。その辺は元のまま
+    lines.push(line && Math.abs(line.dx * ux + line.dy * uy) > REFINE_MIN_COS ? line : null)
   }
   const out = quad.map((p) => ({ ...p })) as Quad
   for (let i = 0; i < 4; i++) {

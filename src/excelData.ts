@@ -293,6 +293,7 @@ export function hourlySheet(leads: Lead[], ex: Exhibition, t: TFn): SheetContent
     { value: d.inPeriod - d.outside, align: 'right', fontWeight: 'bold', ...border },
   ])
   if (d.outside > 0) data.push([{ value: t('xlsx.outside', { n: d.outside }) }])
+  if (d.before + d.after > 0) data.push([{ value: t('xlsx.offPeriod', { before: d.before, after: d.after }) }])
   return { data, columns: [{ width: 14 }, ...d.perDay.map(() => ({ width: 10 })), { width: 10 }], headerRows: 1 }
 }
 

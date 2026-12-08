@@ -311,3 +311,49 @@ test('小さく写った名刺は、OCR 用に引き伸ばせる', () => {
   assert.deepEqual(outputSize(q), { width: 500, height: 300 })
   assert.deepEqual(outputSize(q, 1600, 1600), { width: 1500, height: 900 }) // 3倍まで
 })
+
+test('手で持った名刺（指が縁にかかり、後ろに白い布がある）でも、名刺だけを囲む', () => {
+  const card = rotatedRect(170, 120, 96, 158, 3)
+  const img = scene(320, 240, [45, 42, 40], [240, 238, 230], card, true)
+  const paint = (x0: number, y0: number, x1: number, y1: number, c: number[], keepCard = false) => {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const p = (y * 320 + x) * 4
+        if (keepCard && img.data[p] !== 45) continue
+        img.data[p] = c[0]
+        img.data[p + 1] = c[1]
+        img.data[p + 2] = c[2]
+      }
+    }
+  }
+  // 右の白い布（名刺とほぼ同じ明るさ。名刺の後ろ）と、左の手（名刺の後ろ）
+  paint(215, 0, 320, 240, [228, 228, 232], true)
+  paint(20, 60, 135, 240, [190, 140, 110], true)
+  // 名刺の右の縁にかかる指（名刺の手前）
+  paint(205, 70, 262, 96, [190, 140, 110])
+  paint(205, 130, 262, 156, [190, 140, 110])
+  assertNear(detectDocument(img), card, 6)
+})
+
+test('ごちゃごちゃした背景（名刺より強い輪郭がある）でも、名刺を囲む', () => {
+  const card = rotatedRect(160, 125, 180, 108, -7)
+  const img = scene(320, 240, [95, 95, 105], [242, 240, 232], card)
+  const blocks: [number, number, number, number, number[]][] = [
+    [0, 0, 90, 70, [220, 40, 40]],
+    [230, 10, 320, 90, [40, 200, 90]],
+    [10, 170, 120, 240, [250, 250, 250]],
+    [240, 150, 320, 240, [30, 60, 220]],
+  ]
+  for (const [x0, y0, x1, y1, c] of blocks) {
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const p = (y * 320 + x) * 4
+        if (img.data[p] !== 95) continue
+        img.data[p] = c[0]
+        img.data[p + 1] = c[1]
+        img.data[p + 2] = c[2]
+      }
+    }
+  }
+  assertNear(detectDocument(img), card, 6)
+})

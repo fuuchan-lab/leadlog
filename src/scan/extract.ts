@@ -110,7 +110,10 @@ export function findPhone(lines: string[]): string {
     // 1行に複数の見出しがある場合に分ける（「TEL 03-… FAX 03-…」「T 03-… F 03-…」）
     const segments = line
       .replace(EMAIL_RE, ' ')
-      .split(/(?=\b(?:tel|fax|mobile|phone)\b)|(?=携帯|電話|直通|ファクス|ファックス)|\s(?=[TFM][.:：\s]\s?[+\d(])/i)
+      // 番号と次の見出しがくっついている所（「…1302Fax03-…」）に、区切りの印を入れる
+      // （「後ろを見る」正規表現は、古い Safari（iOS 16.3 まで）で動かないので使わない）
+      .replace(/(\d)(?=(?:tel|fax|mobile|phone)[\s.:：]*[+\d(])/gi, '$1\n')
+      .split(/(?=\b(?:tel|fax|mobile|phone)\b)|\n|(?=携帯|電話|直通|ファクス|ファックス)|\s(?=[TFM][.:：\s]\s?[+\d(])/i)
     for (const seg of segments) {
       for (const m of seg.matchAll(PHONE_RE)) {
         const phone = cleanPhone(m[0])
@@ -129,6 +132,14 @@ export function findPhone(lines: string[]): string {
 /** 「市」が名前の途中に入る市（「四日市」で切らないため） */
 const CITY_WITH_SHI = ['四日市市', '廿日市市', '野々市市', '市川市', '市原市', '市貝町', '市川三郷町', '市川町']
 
+/** 都道府県を省いて書くことが多い、政令指定都市と都道府県 */
+const BIG_CITIES: Record<string, string> = {
+  札幌市: '北海道', 仙台市: '宮城県', さいたま市: '埼玉県', 千葉市: '千葉県', 横浜市: '神奈川県', 川崎市: '神奈川県',
+  相模原市: '神奈川県', 新潟市: '新潟県', 静岡市: '静岡県', 浜松市: '静岡県', 名古屋市: '愛知県', 京都市: '京都府',
+  大阪市: '大阪府', 堺市: '大阪府', 神戸市: '兵庫県', 岡山市: '岡山県', 広島市: '広島県', 北九州市: '福岡県',
+  福岡市: '福岡県', 熊本市: '熊本県',
+}
+
 /** 住所の文字から、都道府県と市区町村を取り出す */
 export function findAddress(lines: string[]): { prefecture: string; city: string } {
   for (const line of lines) {
@@ -137,6 +148,13 @@ export function findAddress(lines: string[]): { prefecture: string; city: string
       const at = s.indexOf(pref)
       if (at < 0) continue
       return { prefecture: pref, city: cityFrom(s.slice(at + pref.length)) }
+    }
+  }
+  // 都道府県を省いた政令指定都市の住所（「大阪市鶴見区放出東1丁目…」）。行の先頭が市の名前で、番地が続くもの
+  for (const line of lines) {
+    const s = line.replace(/\s/g, '').replace(/^.*?(?:〒\s?)?\d{3}-?\d{4}/, '')
+    for (const [city, prefecture] of Object.entries(BIG_CITIES)) {
+      if (s.startsWith(city) && /\d/.test(s)) return { prefecture, city }
     }
   }
   // 都道府県を書いていない住所（〒 の行など）から市区町村だけ探す
@@ -195,9 +213,26 @@ const looseRe = (w: string) =>
     'i',
   )
 
+/** 役職の語が、別の語の途中に入っているだけか（「表面処理事業部」の「理事」）。前後とも日本語の字なら、役職にしない */
+function insideWord(collapsed: string, word: string): boolean {
+  const cjk = new RegExp(`[${CJK}]`, 'u')
+  let from = 0
+  for (;;) {
+    const at = collapsed.indexOf(word, from)
+    if (at < 0) return true
+    const before = collapsed[at - 1] ?? ''
+    const after = collapsed[at + word.length] ?? ''
+    if (!(cjk.test(before) && cjk.test(after))) return false
+    from = at + 1
+  }
+}
+
 function findTitle(line: string): string {
   const collapsed = line.replace(/\s+/g, '').toLowerCase()
-  const found = TITLE_WORDS.filter((w) => collapsed.includes(w.replace(/\s/g, '').toLowerCase()))
+  const found = TITLE_WORDS.filter((w) => {
+    const word = w.replace(/\s/g, '').toLowerCase()
+    return collapsed.includes(word) && !insideWord(collapsed, word)
+  })
   if (found.length === 0) return ''
   // 長い語を優先（「代表取締役」と「取締役」が両方当たる場合など）
   return found.sort((a, b) => b.length - a.length)[0]
@@ -210,7 +245,11 @@ const removeTitle = (line: string, title: string) => line.replace(looseRe(title)
 export function trimJunk(s: string): string {
   return s
     .replace(/^[\s\-‐ー_|｜/\\[\]【】「」『』()（）<>《》〈〉.,。、・:：;'"`~*※〇○●◯]+/u, '')
-    .replace(/[\s\-‐ー_|｜/\\[\]【】「」『』()（）<>《》〈〉.,。、・:：;'"`~*※〇○●◯]+$/u, '')
+    // 後ろの「ー」は、カタカナの語の長音（「デンソー」）なら残す
+    // （「後ろを見る」正規表現は、古い Safari（iOS 16.3 まで）で動かないので使わない）
+    .replace(/[\s\-‐ー_|｜/\\[\]【】「」『』()（）<>《》〈〉.,。、・:：;'"`~*※〇○●◯]+$/u, (junk, at: number, all: string) =>
+      junk.startsWith('ー') && /\p{Script=Katakana}$/u.test(all.slice(0, at)) ? 'ー' : '',
+    )
     .trim()
 }
 

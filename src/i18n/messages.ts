@@ -73,6 +73,9 @@ export const ja = {
   'dash.byImportance': '重要度別',
   'dash.byMember': '登録者別',
   'dash.outside': '開場時間外 {n}件',
+  'dash.offPeriod': '会期前 {before}件・会期後 {after}件は、「今日」と時間帯別の集計に入れていません。会期後に追加したものは、データ一覧の「編集」で来場日時を会期中に直すと、集計に入ります。',
+  'list.beforePeriod': '会期前',
+  'list.afterPeriod': '会期後',
   'dash.unrated': '未評価',
   'chart.title': '時間帯別のリード取得件数',
   'chart.day': '{n}日目',
@@ -397,6 +400,7 @@ export const ja = {
   'xlsx.colHour': '時間帯',
   'xlsx.colTotal': '合計',
   'xlsx.outside': '※開場時間外のリード {n}件は含みません',
+  'xlsx.offPeriod': '※会期前 {before}件・会期後 {after}件のリードは含みません',
 }
 
 export type MessageKey = keyof typeof ja

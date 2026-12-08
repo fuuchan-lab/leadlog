@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { authorLabel } from '../device.ts'
 import { findDuplicates } from '../duplicates.ts'
-import { belongsTo, isUnassigned, type Exhibition } from '../exhibitions.ts'
+import { belongsTo, isUnassigned, periodOf, type Exhibition } from '../exhibitions.ts'
 import { TRASH_DAYS, type ExhibitionRef, type PhotoReplacement } from '../hooks/useLeads.ts'
 import { formatDateTime } from '../format.ts'
 import { useI18n } from '../i18n/useI18n.ts'
@@ -230,10 +230,13 @@ export function LeadList({
         {filtered.slice(0, limit).map((l) => {
           const dup = duplicates.get(l.id)
           const isEditing = editing?.id === l.id
+          // 会期の前後の日時のもの（日時の集計に入らない）に印を付ける。来場日時は「編集」で直せる
+          const period = scope === 'this' && exhibition ? periodOf(l.metAt || l.createdAt, exhibition) : 'in'
           return (
             <li key={l.id} id={`lead-${l.id}`}>
               <div className="row">
                 <span className="muted small">
+                  {period !== 'in' && <span className="tag tag-muted">{t(period === 'before' ? 'list.beforePeriod' : 'list.afterPeriod')}</span>}
                   {formatDateTime(l.metAt || l.createdAt, lang)} · {t('list.by', { who: l.staff || authorLabel(l.createdBy) })}
                 </span>
                 {scope === 'trash' ? (

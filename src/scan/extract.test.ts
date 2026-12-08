@@ -29,7 +29,10 @@ test('住所から都道府県と市区町村を取り出す', () => {
   assert.deepEqual(findAddress(['東京都千代田区丸の内1-1-1']), { prefecture: '東京都', city: '千代田区' })
   assert.deepEqual(findAddress(['三重県四日市市諏訪町1-5']), { prefecture: '三重県', city: '四日市市' })
   assert.deepEqual(findAddress(['東京都西多摩郡瑞穂町箱根ケ崎2335']), { prefecture: '東京都', city: '西多摩郡瑞穂町' })
-  assert.deepEqual(findAddress(['〒460-0008 名古屋市中区栄3-1-1']), { prefecture: '', city: '名古屋市' })
+  // 都道府県を省いた政令指定都市は、都道府県を補う
+  assert.deepEqual(findAddress(['〒460-0008 名古屋市中区栄3-1-1']), { prefecture: '愛知県', city: '名古屋市' })
+  assert.deepEqual(findAddress(['〒538-0044', '大阪市鶴見区放出東1丁目10番25号']), { prefecture: '大阪府', city: '大阪市' })
+  assert.deepEqual(findAddress(['〒399-0000 松本市中央1-1']), { prefecture: '', city: '松本市' })
 })
 
 test('日本語の名刺から各項目を取り出す', () => {
@@ -197,4 +200,22 @@ test('姓だけ読めた候補より、姓と名がそろった候補を選ぶ',
   const a = extractWithNames(ocr([['堀口 桜子', 131, 58]]))
   const b = extractWithNames(ocr([['堀口', 123, 88], ['桜 子', 57, 59]]))
   assert.equal(chooseName([a.names, b.names]), '堀口 桜子')
+})
+
+test('語の途中に入った役職の字（「表面処理事業部」の「理事」）は、役職にしない', () => {
+  const r = extractFields(lines([['表面処理事業部', 59], ['電子材料統括部', 59], ['部長', 65], ['楠正澄', 136]]))
+  assert.equal(r.title, '部長')
+  assert.equal(r.department, '表面処理事業部')
+  assert.equal(r.name, '楠正澄')
+  assert.equal(extractFields(lines([['営業部課長', 30]])).title, '課長')
+  assert.equal(extractFields(lines([['理事 山田太郎', 30]])).title, '理事')
+})
+
+test('番号と見出しがくっついた行（「…1302Fax03-…」）でも、FAX ではない番号を選ぶ', () => {
+  assert.equal(findPhone(['Tel 080-8818-1302Fax03-5931-4030']), '080-8818-1302')
+})
+
+test('会社名の最後の長音（「デンソー」）は消さない', () => {
+  assert.equal(extractFields(lines([['株式会社デンソー', 57]])).company, '株式会社デンソー')
+  assert.equal(extractFields(lines([['株式会社サンプル ーー', 57]])).company, '株式会社サンプル')
 })

@@ -1,0 +1,130 @@
+/**
+ * PaddleOCR（PP-OCRv5）をブラウザで動かす部分。モデル（ocr/ フォルダー）と実行用の部品（ONNX Runtime の wasm）は、
+ * このサイト自身から読み込む。外部のサーバーには何も送らず、名刺の画像は端末の中だけで読む。
+ * 一度読み込んだモデルは端末に保存されるので（vite.config.ts の runtimeCaching）、電波のない会場でも読み取れる。
+ * 計算そのものは paddle.ts
+ */
+import type { PaddleEngine, OrtSession } from './paddle.ts'
+
+/** 読み込むファイル（public/ocr/）。大きさは、進み具合を出すための目安（バイト） */
+const FILES = {
+  det: { path: 'ocr/PP-OCRv5_mobile_det.onnx', size: 4_750_000 },
+  rec: { path: 'ocr/PP-OCRv5_mobile_rec.onnx', size: 16_560_000 },
+  dict: { path: 'ocr/ppocrv5_dict.txt', size: 74_000 },
+}
+const TOTAL = Object.values(FILES).reduce((n, f) => n + f.size, 0)
+
+const urlOf = (path: string) => new URL(path, document.baseURI).href
+
+let enginePromise: Promise<PaddleEngine> | null = null
+let ready = false
+
+export const isPaddleReady = () => ready
+
+/** ファイルを読み込む。読み込んだ量を onBytes に伝える */
+async function download(path: string, onBytes: (n: number) => void): Promise<ArrayBuffer> {
+  const res = await fetch(urlOf(path))
+  if (!res.ok) throw new Error(`ocr-download-failed: ${path} ${res.status}`)
+  if (!res.body) {
+    const buf = await res.arrayBuffer()
+    onBytes(buf.byteLength)
+    return buf
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    chunks.push(value)
+    size += value.byteLength
+    onBytes(value.byteLength)
+  }
+  const out = new Uint8Array(size)
+  let at = 0
+  for (const c of chunks) {
+    out.set(c, at)
+    at += c.byteLength
+  }
+  return out.buffer
+}
+
+let fast: boolean | null = null
+
+/** この端末で、速い実行用の部品を動かせるか（WebAssembly の SIMD が要る。iPhone は iOS 16.4 から） */
+function canRunFast(): boolean {
+  if (fast === null) {
+    try {
+      // SIMD の命令を1つだけ含む、小さな WebAssembly のモジュール。対応していれば「正しい」と判定される
+      const probe = [0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]
+      fast = WebAssembly.validate(new Uint8Array(probe))
+    } catch {
+      fast = false
+    }
+  }
+  return fast
+}
+
+/** 古い端末で、文字の場所を探す時の画像の長辺 */
+const LEGACY_DET_MAX_SIDE = 704
+
+/**
+ * 実行用の部品（ONNX Runtime）を読み込む。
+ * 古い端末（iOS 15 の iPhone 7 など。SIMD が無い）では、SIMD を使わない部品のある以前の版（1.18）を使う。計算は数倍遅い
+ */
+async function loadRuntime() {
+  if (canRunFast()) {
+    const ort = await import('onnxruntime-web/wasm')
+    // GitHub Pages では複数スレッド（SharedArrayBuffer）を使えないので、1スレッドで動かす
+    ort.env.wasm.numThreads = 1
+    return ort
+  }
+  // 以前の版は型の書き方が違って読み込めないので、今の版の型として扱う（ここで使う部分は同じ形）
+  // @ts-expect-error 以前の版の型定義は、モジュールの形になっていない
+  const ort = (await import('onnxruntime-web-legacy/wasm')) as typeof import('onnxruntime-web/wasm')
+  const wasm = ort.env.wasm as unknown as { numThreads: number; simd: boolean; proxy: boolean; wasmPaths: Record<string, string> }
+  wasm.numThreads = 1
+  wasm.simd = false
+  wasm.proxy = false
+  wasm.wasmPaths = {
+    'ort-wasm.wasm': new URL('../../node_modules/onnxruntime-web-legacy/dist/ort-wasm.wasm', import.meta.url).href,
+  }
+  return ort
+}
+
+/** モデルを読み込んで、読み取りの準備をする（2回目からはすぐ返る）。onProgress は 0〜1 */
+export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngine> {
+  enginePromise ??= (async () => {
+    let loaded = 0
+    const onBytes = (n: number) => {
+      loaded += n
+      onProgress?.(Math.min(0.99, loaded / TOTAL))
+    }
+    // 大きい部品なので、使う時だけ読み込む
+    const [ort, det, rec, dict] = await Promise.all([
+      loadRuntime(),
+      download(FILES.det.path, onBytes),
+      download(FILES.rec.path, onBytes),
+      download(FILES.dict.path, onBytes),
+    ])
+    const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' } as const
+    const detSession = await ort.InferenceSession.create(new Uint8Array(det), options)
+    const recSession = await ort.InferenceSession.create(new Uint8Array(rec), options)
+    const chars = new TextDecoder().decode(dict).replace(/\r?\n$/, '').split(/\r?\n/)
+    ready = true
+    onProgress?.(1)
+    const engine: PaddleEngine = {
+      det: detSession as unknown as OrtSession,
+      rec: recSession as unknown as OrtSession,
+      chars,
+      tensor: (data: Float32Array, dims: number[]) => new ort.Tensor('float32', data, dims),
+      // 古い端末は計算が数倍遅いので、文字の場所を探す画像を小さくして、待ち時間を減らす
+      detMaxSide: canRunFast() ? undefined : LEGACY_DET_MAX_SIDE,
+    }
+    return engine
+  })().catch((e: unknown) => {
+    enginePromise = null // 通信の失敗などの後に、もう一度試せるようにする
+    throw e
+  })
+  return enginePromise
+}
