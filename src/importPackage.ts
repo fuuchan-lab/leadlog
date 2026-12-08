@@ -7,6 +7,7 @@
  * 取り込んだリードは、この端末ではまだドライブに送っていない扱いにして、次の同期でドライブにも反映する。
  */
 import { getAllLeads, getPhoto, putLead, putPhoto } from './db.ts'
+import { currentAuthor } from './device.ts'
 import { downloadBlob, downloadText, listFolderFiles } from './drive.ts'
 import type { Exhibition } from './exhibitions.ts'
 import { mergeLead, PACKAGE_DATA_FILE, parseLeadFile, parsePackageExhibition, photoFileName, type RemoteLead } from './syncMerge.ts'
@@ -60,7 +61,8 @@ async function applyImport(
         }
       }
     }
-    const lead = { ...merged, photoId, synced: false }
+    // この端末のファイルで送るよう、最後に変えたのはこの端末にする（ほかの端末・ほかのアカウントの控えでも）
+    const lead = { ...merged, photoId, updatedBy: currentAuthor(), synced: false }
     await putLead(lead)
     localMap.set(lead.id, lead)
     imported++

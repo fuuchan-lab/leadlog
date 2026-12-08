@@ -198,7 +198,6 @@ export const ja = {
   'leave.help': '設定の画面に、まだ保存していない変更（展示会・ロゴなど）があります。',
   'leave.yes': 'はい',
   'leave.no': 'いいえ',
-  'help.open': 'ヘルプ（使い方）を開く',
   'help.title': 'ヘルプ・使い方',
   'help.subtitle': '最初の準備、名刺の登録、複数人での使い方、Excel 出力、活用のコツ',
   'settings.language': '言語 / Language',

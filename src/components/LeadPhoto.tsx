@@ -58,7 +58,7 @@ export function LeadPhoto({ id, className, explain = false, onClick, alt }: Prop
 
   const current = state.id === id ? state : { url: null, done: false }
   if (current.url) {
-    const img = <img className={className} src={current.url} alt={alt ?? t('form.photo')} onError={onError} />
+    const img = <img className={className} src={current.url} alt={alt ?? t('form.photo')} onError={onError} loading="lazy" decoding="async" />
     return onClick ? (
       <button type="button" className="photo-button" onClick={onClick} aria-label={alt ?? t('form.photo')}>
         {img}

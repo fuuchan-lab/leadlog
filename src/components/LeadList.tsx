@@ -38,6 +38,8 @@ interface Props {
   onMove: (list: Lead[], target: ExhibitionRef) => Promise<void>
   /** 写真を撮り直した時に AI で読み取るための API キー */
   aiKey: string
+  /** 名刺の写真を出すか（一覧の画面を一度開くまでは出さず、写真を読み込まない） */
+  showPhotos: boolean
 }
 
 type Scope = 'this' | 'unassigned' | 'all' | 'trash'
@@ -87,6 +89,7 @@ export function LeadList({
   onPurge,
   onMove,
   aiKey,
+  showPhotos,
 }: Props) {
   const { t, lang } = useI18n()
   const [query, setQuery] = useState('')
@@ -365,7 +368,7 @@ export function LeadList({
                       {!l.synced && <span className="tag tag-muted">{t('list.unsynced')}</span>}
                     </span>
                   </button>
-                  {l.photoId && <LeadPhoto id={l.photoId} className="thumb" onClick={() => setPopup(l)} />}
+                  {showPhotos && l.photoId && <LeadPhoto id={l.photoId} className="thumb" onClick={() => setPopup(l)} />}
                 </div>
               )}
               {!isEditing && l.note && <p className="sticky-note">{l.note}</p>}

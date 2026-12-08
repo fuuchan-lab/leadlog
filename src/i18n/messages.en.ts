@@ -193,7 +193,6 @@ export const en: Record<MessageKey, string> = {
   'leave.help': 'There are unsaved changes in Settings (show, logo, etc.).',
   'leave.yes': 'Yes',
   'leave.no': 'No',
-  'help.open': 'Open help',
   'help.title': 'Help & how to use',
   'help.subtitle': 'Getting started, adding leads, team use, Excel export, tips',
   'settings.language': '言語 / Language',

@@ -63,13 +63,20 @@ export default function App() {
   }, [adFreeChecked, adFree])
   const noAds = shared.settings.aiKey !== '' || !adFreeChecked || adFree.free
 
-  const lists = {
-    importance: shared.importance,
-    customerTypes: shared.customerTypes,
-    interests: shared.interests,
-    nextActions: shared.nextActions,
-    members: shared.members,
-  }
+  const lists = useMemo(
+    () => ({
+      importance: shared.importance,
+      customerTypes: shared.customerTypes,
+      interests: shared.interests,
+      nextActions: shared.nextActions,
+      members: shared.members,
+    }),
+    [shared.importance, shared.customerTypes, shared.interests, shared.nextActions, shared.members],
+  )
+  // 一覧の画面は、切り替えても検索の状態が消えないよう隠して残している。一度開くまでは名刺の写真を読み込まない
+  // （アプリを開いただけで、ドライブから全員分の写真を取りに行かないように）
+  const [listOpened, setListOpened] = useState(tab === 'list')
+  if (tab === 'list' && !listOpened) setListOpened(true)
 
   const changeMember = (name: string) => {
     saveMember(name)
@@ -168,6 +175,7 @@ export default function App() {
           onPurge={purge}
           onMove={moveTo}
           aiKey={shared.settings.aiKey}
+          showPhotos={listOpened}
         />
       </div>
 

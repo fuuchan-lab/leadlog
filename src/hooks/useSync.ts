@@ -53,7 +53,8 @@ export function useSync(
     setStatus('syncing')
     try {
       const result = await syncNow(lang)
-      if (result.changedLocal) await reload()
+      // 取り込んだ時だけでなく、送った時も読み直す（「未送信」の表示を消すため）
+      if (result.changedLocal || result.uploaded > 0) await reload()
       onSynced()
       setLastSyncAt(Date.now())
       setError(null)

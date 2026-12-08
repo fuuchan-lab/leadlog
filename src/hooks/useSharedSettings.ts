@@ -5,9 +5,11 @@ import {
   addCategory,
   isSettingsDirty,
   loadSettings,
+  mergeSettings,
   moveCategory,
   removeCategory,
   renameOrMergeCategory,
+  sameSettings,
   saveSettings,
   setSettingsDirty,
   uniqueByLabel,
@@ -46,16 +48,29 @@ export function useSharedSettings() {
   const [settings, setSettings] = useState<SharedSettings>(() => loadSettings(lang))
   const [dirty, setDirty] = useState(isSettingsDirty)
 
-  const persist = useCallback((next: SharedSettings) => {
-    setSettings(next)
-    saveSettings(next)
-    setSettingsDirty(true)
-    setDirty(true)
-  }, [])
+  /**
+   * 変えた設定を保存する。画面が持っている設定は、同期で取り込んだ分より古いことがある
+   * （同期の途中・削除の控えを書き出している間など）ので、端末に保存されている最新の設定と合わせてから保存する。
+   * 変えた所は更新時刻が新しいので、合わせても変えた内容が採用される
+   */
+  const persist = useCallback(
+    (next: SharedSettings) => {
+      const merged = mergeSettings(loadSettings(lang), next)
+      setSettings(merged)
+      saveSettings(merged)
+      setSettingsDirty(true)
+      setDirty(true)
+    },
+    [lang],
+  )
 
   /** 同期で保存内容が変わった後に、画面の表示を保存内容に合わせ直す */
   const refresh = useCallback(() => {
-    setSettings(loadSettings(lang))
+    // 変わっていなければ前のまま（同期のたびに、全部の画面を作り直さないように）
+    setSettings((prev) => {
+      const next = loadSettings(lang)
+      return sameSettings(prev, next) ? prev : next
+    })
     setDirty(isSettingsDirty())
   }, [lang])
 

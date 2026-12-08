@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
+import { getAllLeads } from '../db.ts'
 import { getDeviceId } from '../device.ts'
 import { describeError } from '../errors.ts'
-import type { Exhibition } from '../exhibitions.ts'
+import { belongsTo, type Exhibition } from '../exhibitions.ts'
 import { useOnline } from '../hooks/useOnline.ts'
 import type { SharedSettings } from '../settings.ts'
+import { syncNow } from '../sync.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import type { Lead } from '../types.ts'
 
 interface Props {
   exhibition: Exhibition
-  /** この展示会のリード（控えに書き出す） */
+  /** この展示会のリード（件数の表示に使う。控えは、同期した後の最新のリードで作る） */
   leads: Lead[]
   settings: SharedSettings
   /** Google にログインしているか（控えをドライブに書き出すのに必要） */
@@ -44,10 +46,14 @@ export function DeleteExhibitionModal({ exhibition, leads, settings, loggedIn, o
     setBusy(true)
     setError(null)
     try {
+      // 先に同期して、ほかの端末が登録したリードも取り込んでから、控えを作る
+      // （控えに入らないリードまで、削除で見えなくならないように）
+      await syncNow(lang)
+      const latest = (await getAllLeads()).filter((l) => !l.deleted && !l.trashedAt && belongsTo(l, exhibition))
       // 書き出しの部品（Excel を作るライブラリ）は大きいので、使う時に読み込む
       const [{ exportToDrive }, { backupPackageName }] = await Promise.all([import('../exportExcel.ts'), import('../excelData.ts')])
       const folder = backupPackageName(exhibition.name, t('exhibitionDelete.folderLabel'), new Date(), getDeviceId())
-      const result = await exportToDrive(leads, settings, exhibition, t, lang, folder)
+      const result = await exportToDrive(latest, settings, exhibition, t, lang, folder)
       onDeleted(result.name)
     } catch (e) {
       console.error('[exhibition-delete]', e)

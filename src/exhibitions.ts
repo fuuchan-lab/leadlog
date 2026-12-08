@@ -139,7 +139,8 @@ export function mergeExhibitions(local: Exhibition[], remote: Exhibition[]): Exh
   const byId = new Map(local.map((e) => [e.id, e]))
   for (const r of remote) {
     const l = byId.get(r.id)
-    if (!l || r.updatedAt > l.updatedAt) byId.set(r.id, r)
+    // 時刻が同じ時は、中身で決める（どちらの端末から合わせても、同じ方を選ぶ）
+    if (!l || r.updatedAt > l.updatedAt || (r.updatedAt === l.updatedAt && JSON.stringify(r) > JSON.stringify(l))) byId.set(r.id, r)
   }
   return [...byId.values()].sort((a, b) => a.createdAt - b.createdAt)
 }

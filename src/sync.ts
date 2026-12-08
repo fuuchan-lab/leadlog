@@ -11,8 +11,9 @@
  *
  * 他の端末の画像は、一覧で表示する時に必要な分だけ取りに行く（展示会場の回線に負担をかけないため）。
  */
-import { deletePhotos, getAllLeads, getUnsyncedPhotos, markLeadsSynced, markPhotoSynced, putLeads } from './db.ts'
+import { deletePhotos, getAllLeads, getUnsyncedPhotos, markLeadsSynced, markPhotoSynced, mergeRemoteLeads } from './db.ts'
 import { currentAuthor, getDeviceId } from './device.ts'
+import { rememberPhotoFiles } from './photos.ts'
 import { ensureRegistered } from './devices.ts'
 import { downloadText, ensureFolder, listFolderFiles, uploadFile, type DriveFile } from './drive.ts'
 import {
@@ -24,9 +25,9 @@ import {
   saveSettings,
   serializeSettings,
   setSettingsDirty,
+  type SharedSettings,
 } from './settings.ts'
 import { LEAD_FILE_RE, leadFileName, mergeLead, ownLeads, parseLeadFile, photoFileName, serializeLeads } from './syncMerge.ts'
-import type { Lead } from './types.ts'
 
 export interface SyncResult {
   /** ドライブの内容を端末に取り込んだ（画面の更新が必要） */
@@ -78,14 +79,24 @@ async function syncSettings(files: DriveFile[], folderId: string, index: Record<
   setSettingsDirty(false) // 同期中にこの端末で変更された分を取りこぼさないよう、先に外しておく
   let changedLocal = false
   try {
-    const local = loadSettings(lang)
-    let merged = local
+    let remote: SharedSettings | null = null
     const read: DriveFile[] = []
     for (const f of others) {
       if (index[f.id] === f.modifiedTime) continue
-      merged = mergeSettings(merged, parseSettings(await downloadText(f.id), merged))
+      const base = remote ?? loadSettings(lang)
+      try {
+        remote = mergeSettings(base, parseSettings(await downloadText(f.id), base))
+      } catch (e) {
+        // 読めないファイル（壊れている等）は飛ばし、ほかのファイルの同期は続ける（次の同期で読み直す）
+        if (!(e instanceof SyntaxError) && !(e instanceof Error && e.message === 'invalid-settings')) throw e
+        console.error('[sync] skip unreadable file', f.name, e)
+        continue
+      }
       read.push(f)
     }
+    // ダウンロードしている間に、この端末で設定を変えたかもしれないので、保存する直前の最新の設定と合わせる
+    const local = loadSettings(lang)
+    const merged = remote ? mergeSettings(local, remote) : local
     if (!sameSettings(merged, local)) {
       saveSettings(merged)
       changedLocal = true
@@ -110,9 +121,24 @@ async function syncSettings(files: DriveFile[], folderId: string, index: Record<
   return changedLocal
 }
 
+/** items を、同時に limit 個までの並行で処理する（結果は items と同じ順） */
+async function mapLimit<T, R>(items: T[], limit: number, job: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await job(items[i])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
+
 async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   const folderId = await ensureFolder()
   const files = await listFolderFiles(folderId)
+  rememberPhotoFiles(files)
   const index = loadIndex()
   const deviceId = getDeviceId()
   // 共有アカウントで使える端末の数（最大 MAX_DEVICES 台）を超える場合は、ここで止める（DeviceLimitError）
@@ -122,29 +148,36 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
 
   // 1. 未アップロードの画像（リードより先に上げる。失敗したらリードも未同期のまま残る）
   const photoNames = new Set(files.filter((f) => f.name.startsWith('card-')).map((f) => f.name))
-  for (const photo of await getUnsyncedPhotos()) {
-    const name = photoFileName(photo.id)
-    if (!photoNames.has(name)) {
-      await uploadFile({ name, mimeType: 'image/jpeg', blob: photo.blob, parentId: folderId })
-      photoNames.add(name)
+  const uploadPhotos = async () => {
+    for (const photo of await getUnsyncedPhotos()) {
+      const name = photoFileName(photo.id)
+      if (!photoNames.has(name)) {
+        await uploadFile({ name, mimeType: 'image/jpeg', blob: photo.blob, parentId: folderId })
+        photoNames.add(name)
+      }
+      await markPhotoSynced(photo.id)
     }
-    await markPhotoSynced(photo.id)
   }
+  await uploadPhotos()
 
   // 2. 他の端末（と、以前のこの端末）のファイルのうち、前回から変わったものを取り込む
   const leadFiles = files.filter((f) => LEAD_FILE_RE.test(f.name))
-  const local = new Map((await getAllLeads()).map((l) => [l.id, l]))
-  for (const f of leadFiles) {
-    if (index[f.id] === f.modifiedTime) continue
-    // ファイルごとに、変わったリードをまとめて1回で保存する（初めての端末では全員分になるため）
-    const changed: Lead[] = []
-    for (const remote of parseLeadFile(await downloadText(f.id))) {
-      const merged = mergeLead(local.get(remote.id), remote)
-      if (!merged) continue
-      changed.push(merged)
-      local.set(merged.id, merged)
+  // 変わったファイルは、同時に4つまで並行して取ってくる（取り込みは1つずつ順に行う）
+  const changedFiles = leadFiles.filter((f) => index[f.id] !== f.modifiedTime)
+  const texts = await mapLimit(changedFiles, 4, (f) => downloadText(f.id))
+  for (const [i, f] of changedFiles.entries()) {
+    let remotes
+    try {
+      remotes = parseLeadFile(texts[i])
+    } catch (e) {
+      // 読めないファイル（壊れている等）は飛ばし、ほかのファイルの同期は続ける（取り込み済みにしないので、次の同期で読み直す）
+      if (!(e instanceof SyntaxError) && !(e instanceof Error && e.message === 'invalid-leads-file')) throw e
+      console.error('[sync] skip unreadable file', f.name, e)
+      continue
     }
-    await putLeads(changed)
+    // ファイルごとに、変わったリードをまとめて1回で保存する（初めての端末では全員分になるため）。
+    // 保存する直前に端末の最新の内容と比べ直すので、同期の途中でこの端末で編集したリードは上書きしない
+    const changed = await mergeRemoteLeads(remotes, mergeLead)
     await deletePhotos(changed.flatMap((l) => (l.deleted && l.photoId ? [l.photoId] : [])))
     if (changed.length > 0) changedLocal = true
     // 保存し終えてから「取り込み済み」にする（途中で失敗したら、次の同期でやり直す）
@@ -153,9 +186,11 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   saveIndex(index)
 
   // 3. この端末で登録・編集・削除したリードがあれば、この端末のファイルを書き直す
-  const all = [...local.values()]
+  const all = await getAllLeads()
   const pending = all.filter((l) => !l.synced)
   if (pending.length > 0) {
+    // 同期の途中で撮り直した画像も、リードより先に上げる（ほかの端末で画像が見つからない間を作らない）
+    await uploadPhotos()
     const name = leadFileName(deviceId)
     const existing = leadFiles.find((f) => f.name === name)
     const up = await uploadFile({

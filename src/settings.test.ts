@@ -109,3 +109,31 @@ test('追加・重複・名前の変更・削除・並べ替え', () => {
   assert.equal(moveCategory(base.importance, 'imp-a', -1), base.importance)
 })
 
+
+test('一覧は、2台の間ではどちらから合わせても同じ結果。3台以上でも、入っている項目は合わせる順番によらず同じ', () => {
+  const c = (id: string, deleted = false) => ({ id, label: id, color: '#000', ...(deleted ? { deleted } : {}) })
+  const x = { ...base, interests: [c('x'), c('a')], interestsUpdatedAt: 1 }
+  const y = { ...base, interests: [c('x'), c('b', true)], interestsUpdatedAt: 2 }
+  const z = { ...base, interests: [c('x'), c('c')], interestsUpdatedAt: 3 }
+  assert.deepEqual(mergeSettings(x, y), mergeSettings(y, x))
+  assert.deepEqual(mergeSettings(y, z), mergeSettings(z, y))
+  // 並び順は、だれかが一覧を編集すると全員そろう。項目（と削除の状態）は、どの順番で合わせても同じ
+  const items = (s: typeof base) =>
+    s.interests
+      .map((i) => `${i.id}${i.deleted ? '-' : ''}`)
+      .sort()
+      .join(',')
+  const results = new Set([
+    items(mergeSettings(mergeSettings(x, y), z)),
+    items(mergeSettings(mergeSettings(x, z), y)),
+    items(mergeSettings(mergeSettings(y, z), x)),
+    items(mergeSettings(z, mergeSettings(y, x))),
+  ])
+  assert.deepEqual([...results], ['a,b-,c,x'])
+})
+
+test('更新した時刻が同じでも、どちらの端末から合わせても同じ方を選ぶ', () => {
+  const a = { ...base, members: [{ id: 'm1', label: 'A', color: '#000' }], membersUpdatedAt: 5, aiKey: 'AIza-a', aiKeyUpdatedAt: 7 }
+  const b = { ...base, members: [{ id: 'm1', label: 'B', color: '#000' }], membersUpdatedAt: 5, aiKey: 'AIza-b', aiKeyUpdatedAt: 7 }
+  assert.deepEqual(mergeSettings(a, b), mergeSettings(b, a))
+})

@@ -143,14 +143,17 @@ export function mergeCategoryLists(
   b: Category[],
   bUpdatedAt: number,
 ): { list: Category[]; updatedAt: number } {
-  const [newer, older] = bUpdatedAt > aUpdatedAt ? [b, a] : [a, b]
+  // 時刻が同じ時は、中身で決める（どちらの端末から合わせても、同じ方を選ぶ）
+  const bIsNewer = bUpdatedAt !== aUpdatedAt ? bUpdatedAt > aUpdatedAt : JSON.stringify(b) > JSON.stringify(a)
+  const [newer, older] = bIsNewer ? [b, a] : [a, b]
   // 一度も編集していない既定の一覧（初めて使う端末など。更新時刻 0）は、混ぜずに相手の一覧に置き換える
   if (Math.min(aUpdatedAt, bUpdatedAt) === 0) return { list: newer, updatedAt: Math.max(aUpdatedAt, bUpdatedAt) }
   const olderById = new Map(older.map((c) => [c.id, c]))
   const newerIds = new Set(newer.map((c) => c.id))
   const list = [
     ...newer.map((c) => (olderById.get(c.id)?.deleted && !c.deleted ? { ...c, deleted: true } : c)),
-    ...older.filter((c) => !newerIds.has(c.id)),
+    // 片方にしか無い項目は ID の順に足す（合わせる順番が端末ごとに違っても、同じ並びになる）
+    ...older.filter((c) => !newerIds.has(c.id)).sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)),
   ]
   return { list, updatedAt: Math.max(aUpdatedAt, bUpdatedAt) }
 }
@@ -161,7 +164,14 @@ export function mergeSettings(local: SharedSettings, remote: SharedSettings): Sh
     const m = mergeCategoryLists(local[kind], local[key], remote[kind], remote[key])
     return { [kind]: m.list, [key]: m.updatedAt } as Pick<SharedSettings, typeof kind | typeof key>
   }
-  const ai = remote.aiKeyUpdatedAt > local.aiKeyUpdatedAt ? remote : local
+  const ai =
+    remote.aiKeyUpdatedAt !== local.aiKeyUpdatedAt
+      ? remote.aiKeyUpdatedAt > local.aiKeyUpdatedAt
+        ? remote
+        : local
+      : remote.aiKey > local.aiKey
+        ? remote
+        : local
   return {
     exhibitions: mergeExhibitions(local.exhibitions, remote.exhibitions),
     ...list('importance'),

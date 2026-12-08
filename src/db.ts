@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import type { RemoteLead } from './syncMerge.ts'
 import type { Lead, PhotoRecord } from './types.ts'
 
 interface LeadDB extends DBSchema {
@@ -103,6 +104,25 @@ export async function putLeads(leads: Lead[]) {
   const db = await getDB()
   const tx = db.transaction('leads', 'readwrite')
   await Promise.all([...leads.map((l) => tx.store.put(l)), tx.done])
+}
+
+/**
+ * ほかの端末のリードを取り込む。保存する直前に、端末の最新の内容と比べ直し、ほかの端末の版の方が新しい時だけ保存する
+ * （同期の途中でこの端末で編集したリードを、古い版で上書きしないため）。保存したリードを返す
+ */
+export async function mergeRemoteLeads(remotes: RemoteLead[], merge: (local: Lead | undefined, remote: RemoteLead) => Lead | null) {
+  if (remotes.length === 0) return []
+  const db = await getDB()
+  const tx = db.transaction('leads', 'readwrite')
+  const saved: Lead[] = []
+  for (const remote of remotes) {
+    const merged = merge(await tx.store.get(remote.id), remote)
+    if (!merged) continue
+    await tx.store.put(merged)
+    saved.push(merged)
+  }
+  await tx.done
+  return saved
 }
 
 /** 同期の間に編集されていなければ、同期済みにする */
