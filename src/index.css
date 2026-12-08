@@ -1964,3 +1964,32 @@ input[type='datetime-local'] {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* ログイン後、データを読み込んでいる間の知らせ。砂時計をゆっくり回す */
+.loading-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+  font-weight: 600;
+}
+.hourglass {
+  display: inline-block;
+  font-size: 1.2rem;
+  animation: hourglass-turn 1.6s ease-in-out infinite;
+}
+@keyframes hourglass-turn {
+  0%,
+  40% {
+    transform: rotate(0deg);
+  }
+  90%,
+  100% {
+    transform: rotate(180deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hourglass {
+    animation: none;
+  }
+}

@@ -34,6 +34,8 @@ export const en: Record<MessageKey, string> = {
   'account.switch': 'Switch account',
   'account.signOut': 'Log out',
   'sync.syncing': 'Syncing…',
+  'sync.loggingIn': 'Logging in…',
+  'sync.loadingData': 'Loading data from Google Drive… Until it finishes, what you see may be out of date.',
   'sync.error': 'Could not sync ({n} unsynced). Check your connection or log in again.',
   'sync.unsynced': '{n} lead(s) not synced yet.',
   'sync.done': 'Synced ({time})',
