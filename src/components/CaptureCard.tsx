@@ -25,6 +25,9 @@ interface Props {
  * 名刺・バッジの読み取りと、新しいリードの入力。
  * 撮影 → 四隅を合わせる → 書類のように補正 → 文字を読み取って入力欄を埋める → 確認して保存
  */
+/** 名刺から読み取る項目を、空にしたもの */
+const EMPTY_CARD_FIELDS = { name: '', company: '', department: '', title: '', prefecture: '', city: '', phone: '', email: '' }
+
 export function CaptureCard({ lists, member, leads, exhibition, memberReady, onSave, aiKey }: Props) {
   const { t } = useI18n()
   const [fields, setFields] = useState<LeadFields>(EMPTY_FIELDS)
@@ -33,8 +36,6 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
   const [ocrText, setOcrText] = useState('')
   const [message, setMessage] = useState<ScanMessage>(null)
   const [saving, setSaving] = useState(false)
-  /** OCR が入れた欄とその値。再撮影の時、手で直していない欄だけ消すために使う */
-  const [ocrFilled, setOcrFilled] = useState<Partial<Record<keyof LeadFields, string>>>({})
 
   const setPhotoBlob = (blob: Blob | null) => {
     setPhoto((cur) => {
@@ -47,7 +48,6 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
     setFields(EMPTY_FIELDS)
     setPhotoBlob(null)
     setOcrText('')
-    setOcrFilled({})
     setOpen(false)
   }
 
@@ -68,18 +68,12 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
 
   /**
    * 撮り直す時に、前の写真の読み取り結果を消す。
-   * OCR が入れた欄のうち、手で直していないものは消す（新しい写真の読み取り結果を入れ直すため）。
-   * 手で入力した欄（重要度・メモなど）はそのまま残す
+   * 名刺に書いてある項目（氏名・会社名など）は、手で直してあっても消して、新しい写真から読み直す
+   * （前の名刺の会社名などが残ったまま、別の名刺の内容と混ざらないようにする）。
+   * 名刺に無い項目（重要度・メモなど）はそのまま残す
    */
   const clearOcr = () => {
-    setFields((cur) => {
-      const next = { ...cur }
-      for (const [k, v] of Object.entries(ocrFilled) as [keyof LeadFields, string][]) {
-        if (next[k] === v) (next as Record<string, unknown>)[k] = ''
-      }
-      return next
-    })
-    setOcrFilled({})
+    setFields((cur) => ({ ...cur, ...EMPTY_CARD_FIELDS }))
     setPhotoBlob(null)
     setOcrText('')
   }
@@ -93,8 +87,6 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
       setOcrText(text)
       // すでに入力されている欄（手で直した欄）は上書きしない
       setFields((cur) => fillEmpty(cur, found))
-      // 再撮影の時は、欄の値がこの読み取り結果のまま（手で直していない）なら消す
-      setOcrFilled(Object.fromEntries(Object.entries(found).filter(([, v]) => v !== '')))
     },
     onMessage: setMessage,
     onRetake: clearOcr,

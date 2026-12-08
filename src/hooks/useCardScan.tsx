@@ -4,7 +4,7 @@ import { isDesktop } from '../device.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import type { Quad, RGBAImage } from '../scan/document.ts'
 import type { Extracted } from '../scan/extract.ts'
-import type { OcrProgress } from '../scan/ocr.ts'
+import type { CardImages, OcrProgress } from '../scan/ocr.ts'
 import { CameraModal, ScanModal } from '../components/lazyScan.ts'
 
 // 読み取りの部品（画像の補正・OCR・カメラや範囲を合わせる画面）は、名刺を読み取る時だけ読み込む。
@@ -97,11 +97,13 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     await new Promise((r) => setTimeout(r, 30))
     // 保存する写真はカラー、OCR には白黒の書類風画像を使う
     let ocrCanvas: HTMLCanvasElement
+    let images: CardImages
     let photo: Blob
     try {
       const { canvasToJpeg, makeDocument, toCanvas } = await scanImage()
       const doc = makeDocument(image, quad, rotation)
       ocrCanvas = toCanvas(doc.gray)
+      images = doc
       photo = await canvasToJpeg(toCanvas(doc.color))
       onPhoto(photo)
     } catch (e) {
@@ -132,7 +134,7 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     setStage({ kind: 'ocr', progress: { phase: 'loading', progress: 0 } })
     try {
       const { recognizeCard } = await ocr()
-      const result = await recognizeCard(ocrCanvas, (progress) => setStage({ kind: 'ocr', progress }))
+      const result = await recognizeCard(ocrCanvas, (progress) => setStage({ kind: 'ocr', progress }), images)
       onOcr(result.text, result.fields)
       onMessage({ kind: 'ok', text: fellBack ? `${fellBack} ${done}` : done })
     } catch (e) {
