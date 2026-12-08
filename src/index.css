@@ -1096,28 +1096,38 @@ textarea.sticky::placeholder {
    枠（四隅の丸）がずれないよう、写真の縦横比のまま縮め、写真の大きさに枠を合わせる */
 .scan-stage {
   width: fit-content;
-  max-width: 100%;
-  margin: 0 auto;
+  /* 枠は写真より外に広げて描くので（.scan-overlay）、左右にその分の余白を残す */
+  max-width: 86%;
+  margin: 14px auto;
 }
 .scan-image {
   display: block;
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: max(160px, calc(88vh - 300px));
-  max-height: max(160px, calc(88dvh - 300px));
+  max-height: max(160px, calc(88vh - 328px));
+  max-height: max(160px, calc(88dvh - 328px));
   border-radius: 8px;
 }
 /* 「名刺が見つかりません」の知らせが出ている時は、その分も引く */
 .scan-card:has(> .banner) .scan-image {
-  max-height: max(160px, calc(88vh - 370px));
-  max-height: max(160px, calc(88dvh - 370px));
+  max-height: max(160px, calc(88vh - 398px));
+  max-height: max(160px, calc(88dvh - 398px));
 }
+/* 枠は、写真より 8% ずつ外に広げて描く（ScanModal.tsx の PAD と同じ値）。写真の端にある四隅の丸も、
+   全体が見えて指で押せる。丸のほかは触れても反応させない（下のボタンを押せるように） */
 .scan-overlay {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+  top: -8%;
+  left: -8%;
+  width: 116%;
+  height: 116%;
+  pointer-events: none;
+}
+.scan-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: grab;
 }
 .scan-shade {
   fill: rgba(15, 23, 42, 0.45);
@@ -1129,7 +1139,6 @@ textarea.sticky::placeholder {
 .scan-handle {
   fill: rgba(251, 191, 36, 0.35);
   stroke: #fbbf24;
-  cursor: grab;
 }
 .scan-result {
   width: 100%;
