@@ -40,7 +40,9 @@ export function normalizeLine(text: string): string {
   // そうでなければ「山田 太郎」「営業本部 第一営業部」のような、もともとの区切りとして残す
   const pairs = s.match(new RegExp(`[${CJK}](?=\\s?[${CJK}])`, 'gu'))?.length ?? 0
   const spaced = s.match(new RegExp(`[${CJK}](?=\\s[${CJK}])`, 'gu'))?.length ?? 0
-  if (pairs >= 3 && spaced * 2 >= pairs) {
+  // 「秋 田 光 生」「原 史 泰」のように1文字ずつ空けて書いた氏名（3文字以上）も詰める
+  const lettered = new RegExp(`^[${CJK}](?:\\s[${CJK}]){2,}$`, 'u').test(s)
+  if (lettered || (pairs >= 3 && spaced * 2 >= pairs)) {
     return s.replace(new RegExp(`([${CJK}])\\s+(?=[${CJK}])`, 'gu'), '$1')
   }
   return s
@@ -170,13 +172,15 @@ const TITLE_WORDS = [
   '代表取締役社長', '代表取締役会長', '代表取締役', '取締役社長', '専務取締役', '常務取締役', '取締役', '執行役員',
   '社長', '会長', '副社長', '本部長', '事業部長', '部長代理', '副部長', '部長', '次長', '室長', '所長', '支店長',
   'センター長', 'グループ長', 'グループリーダー', 'チームリーダー', 'リーダー', '課長代理', '課長補佐', '課長', '係長',
-  '主任', '主査', '主幹', '担当', 'マネージャー', 'マネジャー', 'シニアマネージャー', 'エンジニア', '研究員', '教授', '准教授',
+  '主任', '主査', '主幹', '担当', '上席主幹', '上席研究員', '主席研究員', '主任研究員', '上席', '主席', '部門長', '支社長',
+  '工場長', '店長', '統括部長', '担当部長', '担当次長', '担当課長', '参事', '参与', '理事長', '理事', '顧問', '技師長', '技師', '主事',
+  'リサーチインターン', 'インターン', 'マネージャー', 'マネジャー', 'シニアマネージャー', 'エンジニア', '研究員', '教授', '准教授',
   'CEO', 'CTO', 'CFO', 'COO', 'President', 'Vice President', 'Director', 'General Manager', 'Senior Manager',
   'Manager', 'Engineer', 'Sales Representative', 'Representative', 'Specialist', 'Consultant', 'Professor',
 ]
 
 const DEPT_RE =
-  /[^\s]*(?:事業本部|本部|事業部|部|課|室|グループ|センター|研究所|支店|営業所|工場|チーム|Division|Dept\.?|Department|Section|Group|Team|Unit|Office)(?![a-z])/i
+  /[^\s]*(?:事業本部|本部|事業部|部門|部|課|室|グループ|センター|研究所|研究科|支社|支店|支所|営業所|事業所|出張所|工場|学科|学部|専攻|チーム|Division|Dept\.?|Department|Section|Group|Team|Unit|Office)(?![a-z])/i
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -264,7 +268,129 @@ function cleanCompany(line: string): string {
   return s
 }
 
-export function extractFields(input: OcrLine[]): Extracted {
+/** 氏名の候補（1回の読み取りの中の1行） */
+export interface NameCandidate {
+  text: string
+  /** 氏名らしさ。大きいほど氏名らしい */
+  score: number
+  /** OCR の自信が低い。大きな字・字の間を空けた氏名は、正しく読めていても自信が低く出るので、
+   * 別の読み方でも同じ氏名が出た時だけ使う（{@link chooseName}） */
+  weak: boolean
+}
+
+/** 氏名ではない語（肩書き・学位・拠点など）を含むか。「回」は QR コードを読み違えた時によく出る */
+const NOT_NAME_RE = /回|博士|修士|工学|理学|代表|直通|携帯|受付|本社|本店|株式|会社|法人|大学|名刺/
+
+/** メールアドレスの @ より前に、ローマ字の氏名の語（3文字以上）が入っているか（「Mitsuo Akita」と mitsuo.akita@…） */
+function matchesEmail(name: string, email: string): boolean {
+  const local = email.split('@')[0].toLowerCase()
+  return name
+    .toLowerCase()
+    .split(/[\s.'’-]+/)
+    .some((w) => w.length >= 3 && local.includes(w))
+}
+
+const isEnglishName = (s: string) => EN_NAME_RE.test(s) || EN_NAME_CAPS_RE.test(s)
+
+interface Line {
+  text: string
+  height: number
+  confidence?: number
+}
+
+/** 氏名の候補を挙げる。住所・連絡先・会社・部署・役職の行を除き、氏名らしい形の行だけを残す */
+function nameCandidates(lines: Line[], companyLine: Line | undefined, department: string, email: string): NameCandidate[] {
+  const out: NameCandidate[] = []
+  const maxHeight = Math.max(1, ...lines.map((l) => l.height))
+  /** 隣の行が、メールアドレスと合うローマ字の氏名か（漢字の氏名の上下に、ローマ字を添えた名刺） */
+  const romajiNear = (i: number) =>
+    [lines[i - 1], lines[i + 1]].reduce((best, n) => {
+      const s = n ? trimJunk(n.text) : ''
+      if (!s || !isEnglishName(s) || !/[a-z]/.test(s)) return best
+      return Math.max(best, email && matchesEmail(s, email) ? 2 : 1)
+    }, 0)
+  lines.forEach((l, i) => {
+    if (l === companyLine || isContactLine(l.text)) return
+    let text = trimJunk(stripNameLabel(l.text))
+    const t = findTitle(text)
+    if (t) text = trimJunk(removeTitle(text, t))
+    // 漢字の氏名の後ろのローマ字は外す（ローマ字があれば、氏名である手がかりにもなる）
+    const withRomaji = text.match(JA_WITH_ROMAJI_RE)
+    if (withRomaji) text = withRomaji[1]
+    // 漢字の氏名の後ろの、1〜2文字の OCR のごみ（「中村直樹 s。」）を外す
+    text = text.replace(/^([\p{Script=Han}々].*?[\p{Script=Han}々\p{Script=Hiragana}])\s+[A-Za-z0-9。、.,]{1,2}$/u, '$1')
+    if (!text || text === department || DEPT_RE.test(text) || NOT_NAME_RE.test(text)) return
+    let score = (l.height / maxHeight) * 3
+    /** OCR の自信が低くても、氏名だと言える手がかりがあるか */
+    let supported = false
+    if (JA_NAME_RE.test(text)) {
+      score += 4
+      if (startsWithSurname(text)) score += 2
+      if (withRomaji) score += 1
+      const near = romajiNear(i)
+      if (near === 2) {
+        score += 3
+        supported = true
+      } else if (near === 1) score += 1
+      // 漢字1文字だけ・役職を外した残りの2文字（「上席 主幹」の「上席」など）は名前らしくない
+      const length = text.replace(/\s/g, '').length
+      if (length < 2) score -= 3
+      else if (t && length === 2 && !/\s/.test(text)) score -= 2
+      // 姓と名がそろった長さ。2文字は、氏名の半分（姓だけ・名だけ）を読んだものが多い
+      else if (length >= 3) score += 1
+    } else if (isEnglishName(text)) {
+      const inEmail = email !== '' && matchesEmail(text, email)
+      // 大文字だけの短い語の並び（「EME NY」）は、ロゴや筆文字を読み違えたものが多い
+      if (!inEmail && !/[a-z]/.test(text) && !/[A-Z]{4}/.test(text)) return
+      score += inEmail ? 6 : 3
+      supported = inEmail
+    } else if (KANA_NAME_RE.test(text)) score += 0.5
+    // 名前らしい形（漢字の氏名・英語の氏名・かなの氏名）でない行は、名前にしない（OCR のごみを名前にしないため）
+    else return
+    const weak = l.confidence !== undefined && l.confidence < LOW_CONFIDENCE && !supported
+    out.push({ text, score, weak })
+  })
+  return out
+}
+
+/** 2つの氏名の候補が、同じ氏名を読んだものか（半分以上の文字が同じ） */
+function sameName(a: string, b: string): boolean {
+  const x = [...a.replace(/\s/g, '').toLowerCase()]
+  const rest = [...b.replace(/\s/g, '').toLowerCase()]
+  const longer = Math.max(x.length, rest.length)
+  if (Math.min(x.length, rest.length) < 2) return false
+  let shared = 0
+  for (const ch of x) {
+    const at = rest.indexOf(ch)
+    if (at >= 0) {
+      rest.splice(at, 1)
+      shared++
+    }
+  }
+  return shared * 2 >= longer
+}
+
+/**
+ * 読み方を変えて読んだ結果（passes）から、氏名を選ぶ。
+ * 別の読み方でも同じ氏名が出た候補を優先する。OCR の自信が低い候補は、別の読み方でも出た時だけ使う
+ * （ロゴ・QR コードの読み違いは、読み方を変えると別の文字になるので、ここで落ちる）
+ */
+export function chooseName(passes: NameCandidate[][]): string {
+  let best: { text: string; score: number } | null = null
+  passes.forEach((pass, p) => {
+    for (const c of pass) {
+      const support = passes.filter((other, q) => q !== p && other.some((o) => sameName(o.text, c.text))).length
+      if (c.weak && support === 0) continue
+      const score = c.score + Math.min(support, 2) * 2 - (c.weak ? 1 : 0)
+      if (!best || score > best.score) best = { text: c.text, score }
+    }
+  })
+  const found = best as { text: string; score: number } | null
+  return found && found.score > 1 ? found.text : ''
+}
+
+/** 項目と、氏名の候補（読み方を変えた結果を {@link chooseName} で比べるため）を取り出す */
+export function extractWithNames(input: OcrLine[]): { fields: Extracted; names: NameCandidate[] } {
   const lines = input
     .map((l) => ({ text: normalizeLine(l.text), height: l.height, confidence: l.confidence }))
     .filter((l) => l.text.length > 0)
@@ -290,38 +416,13 @@ export function extractFields(input: OcrLine[]): Extracted {
     }
   }
 
-  // 名前: 住所・連絡先・会社・部署・役職の行を除き、名前らしい形で、文字の大きい行を選ぶ
-  let best: { text: string; score: number } | null = null
-  const maxHeight = Math.max(1, ...lines.map((l) => l.height))
-  for (const l of lines) {
-    if (l === companyLine || isContactLine(l.text)) continue
-    // ロゴや模様を読み違えた行（自信が低い）は、名前にしない
-    if (l.confidence !== undefined && l.confidence < LOW_CONFIDENCE) continue
-    let text = trimJunk(stripNameLabel(l.text))
-    const t = findTitle(text)
-    if (t) text = trimJunk(removeTitle(text, t))
-    // 漢字の氏名の後ろのローマ字は外す（ローマ字があれば、氏名である手がかりにもなる）
-    const withRomaji = text.match(JA_WITH_ROMAJI_RE)
-    if (withRomaji) text = withRomaji[1]
-    // 漢字の氏名の後ろの、1〜2文字の OCR のごみ（「中村直樹 s。」）を外す
-    text = text.replace(/^([\p{Script=Han}々].*?[\p{Script=Han}々\p{Script=Hiragana}])\s+[A-Za-z0-9。、.,]{1,2}$/u, '$1')
-    if (!text || text === department || DEPT_RE.test(text)) continue
-    let score = (l.height / maxHeight) * 3
-    if (JA_NAME_RE.test(text)) {
-      score += 4
-      if (startsWithSurname(text)) score += 2
-      if (withRomaji) score += 1
-      // 漢字1文字だけ・役職の一部のような行は名前らしくない
-      if (text.replace(/\s/g, '').length < 2) score -= 3
-    } else if (EN_NAME_RE.test(text) || EN_NAME_CAPS_RE.test(text)) score += 3
-    else if (KANA_NAME_RE.test(text)) score += 0.5
-    // 名前らしい形（漢字の氏名・英語の氏名・かなの氏名）でない行は、名前にしない（OCR のごみを名前にしないため）
-    else continue
-    if (!best || score > best.score) best = { text, score }
-  }
-  const name = best && best.score > 1 ? best.text : ''
+  const names = nameCandidates(lines, companyLine, department, email)
+  const name = chooseName([names])
+  return { fields: { name, company, department, title, prefecture, city, phone, email }, names }
+}
 
-  return { name, company, department, title, prefecture, city, phone, email }
+export function extractFields(input: OcrLine[]): Extracted {
+  return extractWithNames(input).fields
 }
 
 /** 1回目の結果で空いている項目だけを、2回目の結果で埋める（1回目で読めた項目は変えない） */
