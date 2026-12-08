@@ -1079,6 +1079,9 @@ textarea.sticky::placeholder {
 .capture-buttons button {
   flex: 1 1 auto;
 }
+.progress {
+  scroll-margin-bottom: 96px;
+}
 .progress progress {
   width: 100%;
 }
