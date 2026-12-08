@@ -1,0 +1,96 @@
+import { useEffect, useState } from 'react'
+import { getDeviceId } from '../device.ts'
+import { describeError } from '../errors.ts'
+import type { Exhibition } from '../exhibitions.ts'
+import { useOnline } from '../hooks/useOnline.ts'
+import type { SharedSettings } from '../settings.ts'
+import { useI18n } from '../i18n/useI18n.ts'
+import type { Lead } from '../types.ts'
+
+interface Props {
+  exhibition: Exhibition
+  /** この展示会のリード（控えに書き出す） */
+  leads: Lead[]
+  settings: SharedSettings
+  /** Google にログインしているか（控えをドライブに書き出すのに必要） */
+  loggedIn: boolean
+  /** 控えを書き出し終わった（ここで展示会を削除する）。folderName は控えのフォルダーの名前 */
+  onDeleted: (folderName: string) => void
+  onCancel: () => void
+}
+
+/**
+ * 展示会の削除の確認（「本当に削除しますか？」）。
+ * 削除の前に、控え（Excel・名刺画像・データ）を Google ドライブに書き出す。控えを「読み込む」と展示会ごと戻せる。
+ * アプリの中では完全には削除しない（データはドライブに残る）。完全に消す時は、Google ドライブで手で消してもらう
+ */
+export function DeleteExhibitionModal({ exhibition, leads, settings, loggedIn, onDeleted, onCancel }: Props) {
+  const { t, lang } = useI18n()
+  const online = useOnline()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const name = exhibition.name || t('exhibition.untitled')
+  const canDelete = loggedIn && online
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onCancel()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onCancel])
+
+  const run = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      // 書き出しの部品（Excel を作るライブラリ）は大きいので、使う時に読み込む
+      const [{ exportToDrive }, { backupPackageName }] = await Promise.all([import('../exportExcel.ts'), import('../excelData.ts')])
+      const folder = backupPackageName(exhibition.name, t('exhibitionDelete.folderLabel'), new Date(), getDeviceId())
+      const result = await exportToDrive(leads, settings, exhibition, t, lang, folder)
+      onDeleted(result.name)
+    } catch (e) {
+      console.error('[exhibition-delete]', e)
+      // 控えを書き出せなかった時は、削除しない
+      setError(describeError(e))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={() => !busy && onCancel()}>
+      <div
+        className="modal-card confirm-card"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="delete-exhibition-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 id="delete-exhibition-title">{t('exhibitionDelete.title')}</h2>
+        <p>
+          <strong>{t('exhibitionDelete.target', { name, n: leads.length })}</strong>
+        </p>
+        <ul className="small delete-notes">
+          <li>{t('exhibitionDelete.hidden')}</li>
+          <li>{t('exhibitionDelete.backup')}</li>
+          <li>{t('exhibitionDelete.restore')}</li>
+        </ul>
+        <p className="banner banner-caution small">{t('exhibitionDelete.manual')}</p>
+        {!canDelete && <p className="error small">{t(loggedIn ? 'exhibitionDelete.needOnline' : 'exhibitionDelete.needLogin')}</p>}
+        {error && (
+          <p className="error small">
+            {t('exhibitionDelete.failed')} ({error})
+          </p>
+        )}
+        <div className="confirm-actions">
+          <button className="secondary" onClick={onCancel} disabled={busy} autoFocus>
+            {t('common.cancel')}
+          </button>
+          <button className="danger-btn" onClick={() => void run()} disabled={!canDelete || busy}>
+            {busy ? t('exhibitionDelete.busy') : t('exhibitionDelete.confirm')}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

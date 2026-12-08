@@ -50,12 +50,34 @@ test('まとまりごとに新しい方を採用する。展示会は両方の�
     ['A', 'B'],
   )
   assert.equal(merged.customerTypes[0].label, 'X')
-  assert.equal(merged.importance, local.importance)
+  assert.deepEqual(merged.importance, local.importance)
 })
 
 test('初めて使う端末の既定値（更新時刻 0）は、ドライブの設定に負ける', () => {
   const remote = { ...base, importance: [{ id: 'imp-s', label: 'S', color: '#f00' }], importanceUpdatedAt: 5 }
   assert.equal(mergeSettings(base, remote).importance[0].label, 'S')
+  // 既定の項目（A〜E）は混ざらない
+  assert.deepEqual(
+    mergeSettings(base, remote).importance.map((c) => c.label),
+    ['S'],
+  )
+})
+
+test('一覧は項目ごとに合わせる。別々の端末で同時に足した担当者は、両方残る。削除は削除のまま', () => {
+  const a = { ...base, members: [{ id: 'm1', label: '平井', color: '#f00' }, { id: 'm2', label: '中川', color: '#0f0' }], membersUpdatedAt: 100 }
+  const b = {
+    ...base,
+    members: [{ id: 'm1', label: '平井', color: '#f00' }, { id: 'm2', label: '中川', color: '#0f0', deleted: true }, { id: 'm3', label: '藤原', color: '#00f' }],
+    membersUpdatedAt: 90,
+  }
+  const merged = mergeSettings(a, b)
+  assert.deepEqual(
+    merged.members.map((c) => `${c.label}${c.deleted ? '(削除)' : ''}`),
+    ['平井', '中川(削除)', '藤原'],
+  )
+  assert.equal(merged.membersUpdatedAt, 100)
+  // どちらの端末から合わせても、同じ結果になる
+  assert.deepEqual(mergeSettings(b, a).members, merged.members)
 })
 
 test('AI の API キーは、新しく設定した方を採用する。以前の settings.json（キー無し）は空にする', () => {

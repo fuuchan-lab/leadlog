@@ -8,7 +8,8 @@
  */
 import { getAllLeads, getPhoto, putLead, putPhoto } from './db.ts'
 import { downloadBlob, downloadText, listFolderFiles } from './drive.ts'
-import { mergeLead, PACKAGE_DATA_FILE, parseLeadFile, photoFileName, type RemoteLead } from './syncMerge.ts'
+import type { Exhibition } from './exhibitions.ts'
+import { mergeLead, PACKAGE_DATA_FILE, parseLeadFile, parsePackageExhibition, photoFileName, type RemoteLead } from './syncMerge.ts'
 import { readExcelPackage } from './excelPackage.ts'
 import { readZip, type ZipEntry } from './zip.ts'
 
@@ -17,6 +18,8 @@ export interface ImportResult {
   imported: number
   /** そのうち、名刺・バッジの画像も一緒に取り込めた件数 */
   withPhoto: number
+  /** 控えに入っていた展示会（削除した展示会を戻すため）。以前のバージョンの控えには無い */
+  exhibition: Exhibition | null
 }
 
 export class ImportDataMissingError extends Error {
@@ -25,10 +28,17 @@ export class ImportDataMissingError extends Error {
   }
 }
 
+/**
+ * 控えのデータを取り込む。dataText は複数でもよい（同じフォルダーに何度も書き出した時など）。
+ * 古い順に渡すと、リードは1件ずつ新しい方を採用し、展示会は最後（新しい方）の控えのものを使う
+ */
 async function applyImport(
-  remoteLeads: RemoteLead[],
+  dataText: string | string[],
   findPhoto: (photoId: string) => Promise<Blob | null>,
 ): Promise<ImportResult> {
+  const texts = Array.isArray(dataText) ? dataText : [dataText]
+  const remoteLeads: RemoteLead[] = texts.flatMap(parseLeadFile)
+  const exhibition = texts.map(parsePackageExhibition).reduce<Exhibition | null>((found, e) => e ?? found, null)
   const localMap = new Map((await getAllLeads()).map((l) => [l.id, l]))
   let imported = 0
   let withPhoto = 0
@@ -55,17 +65,20 @@ async function applyImport(
     localMap.set(lead.id, lead)
     imported++
   }
-  return { imported, withPhoto }
+  return { imported, withPhoto, exhibition }
 }
 
 /** ドライブの、展示会ごとのフォルダーから読み込む */
 export async function importFromDriveFolder(folderId: string): Promise<ImportResult> {
   const files = await listFolderFiles(folderId)
-  const dataFile = files.find((f) => f.name === PACKAGE_DATA_FILE)
-  if (!dataFile) throw new ImportDataMissingError()
-  const remoteLeads = parseLeadFile(await downloadText(dataFile.id))
+  // 同じフォルダーに何度も書き出した時は、データのファイルが複数ある。全部読み、古い順に合わせる
+  const dataFiles = files
+    .filter((f) => f.name === PACKAGE_DATA_FILE)
+    .sort((a, b) => a.modifiedTime.localeCompare(b.modifiedTime))
+  if (dataFiles.length === 0) throw new ImportDataMissingError()
+  const dataText = await Promise.all(dataFiles.map((f) => downloadText(f.id)))
   const photoIds = new Map(files.filter((f) => f.name.startsWith('card-')).map((f) => [f.name, f.id]))
-  return applyImport(remoteLeads, async (photoId) => {
+  return applyImport(dataText, async (photoId) => {
     const fileId = photoIds.get(photoFileName(photoId))
     return fileId ? downloadBlob(fileId) : null
   })
@@ -80,9 +93,9 @@ export async function importFromZip(file: Blob): Promise<ImportResult> {
   if (entries.some((e) => e.name === 'xl/workbook.xml')) return importFromExcelEntries(entries)
   const dataEntry = entries.find((e) => e.name === PACKAGE_DATA_FILE)
   if (!dataEntry) throw new ImportDataMissingError()
-  const remoteLeads = parseLeadFile(new TextDecoder().decode(dataEntry.data))
+  const dataText = new TextDecoder().decode(dataEntry.data)
   const photos = new Map(entries.filter((e) => e.name.startsWith('card-')).map((e) => [e.name, e.data]))
-  return applyImport(remoteLeads, async (photoId) => {
+  return applyImport(dataText, async (photoId) => {
     const data = photos.get(photoFileName(photoId))
     return data ? new Blob([data.slice()], { type: 'image/jpeg' }) : null
   })
@@ -91,14 +104,13 @@ export async function importFromZip(file: Blob): Promise<ImportResult> {
 export async function importFromExcelEntries(entries: ZipEntry[]): Promise<ImportResult> {
   const { dataText, photos } = readExcelPackage(entries)
   if (!dataText) throw new ImportDataMissingError()
-  const remoteLeads = parseLeadFile(dataText)
   // 画像はリード ID で結びついている。取り込みの処理は画像 ID で探すので、対応表を作る
   const byPhotoId = new Map<string, Uint8Array>()
-  for (const l of remoteLeads) {
+  for (const l of parseLeadFile(dataText)) {
     const data = photos.get(l.id)
     if (data && l.photoId) byPhotoId.set(l.photoId, data)
   }
-  return applyImport(remoteLeads, async (photoId) => {
+  return applyImport(dataText, async (photoId) => {
     const data = byPhotoId.get(photoId)
     return data ? new Blob([data.slice()], { type: 'image/jpeg' }) : null
   })

@@ -81,7 +81,7 @@ export function useSharedSettings() {
   )
 
   const updateExhibition = useCallback(
-    (id: string, fields: Partial<ExhibitionFields> & { deleted?: boolean }) =>
+    (id: string, fields: Partial<ExhibitionFields> & { deleted?: boolean; archived?: boolean }) =>
       persist({
         ...settings,
         exhibitions: settings.exhibitions.map((e) => (e.id === id ? { ...e, ...fields, updatedAt: Date.now() } : e)),
@@ -89,7 +89,25 @@ export function useSharedSettings() {
     [settings, persist],
   )
 
-  const removeExhibition = useCallback((id: string) => updateExhibition(id, { deleted: true }), [updateExhibition])
+  /** 展示会を削除する。控えをドライブに書き出した後に呼ぶ（この展示会のリードも表示しなくなる） */
+  const removeExhibition = useCallback((id: string) => updateExhibition(id, { deleted: true, archived: true }), [updateExhibition])
+
+  /**
+   * 控えから読み込んだ展示会を戻す。削除済みなら削除を取り消し、無ければ（別の Google アカウントで書き出した控えなど）追加する
+   */
+  const restoreExhibition = useCallback(
+    (ex: Exhibition) => {
+      const now = Date.now()
+      const found = settings.exhibitions.find((e) => e.id === ex.id)
+      if (found && !found.deleted) return
+      const restored: Exhibition = { ...(found ?? ex), deleted: undefined, archived: undefined, updatedAt: now }
+      persist({
+        ...settings,
+        exhibitions: found ? settings.exhibitions.map((e) => (e.id === ex.id ? restored : e)) : [...settings.exhibitions, restored],
+      })
+    },
+    [settings, persist],
+  )
 
   /** 重要度・顧客の種類のリストを変える。失敗（空欄・重複）なら理由を返す */
   const changeList = useCallback(
@@ -149,6 +167,7 @@ export function useSharedSettings() {
     createExhibition,
     updateExhibition,
     removeExhibition,
+    restoreExhibition,
     setAiKey,
   }
 }

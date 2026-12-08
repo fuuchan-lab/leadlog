@@ -10,6 +10,14 @@ import { applyTheme, loadTheme } from './theme.ts'
 applyTheme(loadTheme())
 
 /**
+ * この端末に保存したリード・名刺画像を、ブラウザが容量不足などで自動で消さないよう頼む
+ * （認められるかはブラウザ次第。ホーム画面に追加したアプリやよく使うサイトは認められやすい）
+ */
+if (navigator.storage?.persist) {
+  void navigator.storage.persisted().then((done) => done || navigator.storage.persist()).catch(() => {})
+}
+
+/**
  * 展示会場でアプリを開きっぱなしにする（PWA を閉じずに何日も使う）ことがあるため、
  * ブラウザが自動でアップデートを確認するのを待たず、1時間ごとに新しい配信がないか確認する。
  * そうしないと、help.html などの修正を配信しても、開きっぱなしの端末にはいつまでも届かない。

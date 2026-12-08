@@ -132,28 +132,46 @@ export function serializeSettings(s: SharedSettings): string {
 }
 
 /** まとまりごとに（展示会は1件ごとに）、更新時刻が新しい方を採用する */
+/**
+ * 重要度・担当者などの一覧を、項目ごとに合わせる（別々の端末で同時に項目を足しても、両方残す）。
+ * 並び順と、同じ項目の名前・色は、新しく変えた方の一覧に合わせる。片方にしか無い項目は後ろに足す。
+ * 削除は「削除済み」の印で持つので、どちらかで削除した項目は削除のままにする
+ */
+export function mergeCategoryLists(
+  a: Category[],
+  aUpdatedAt: number,
+  b: Category[],
+  bUpdatedAt: number,
+): { list: Category[]; updatedAt: number } {
+  const [newer, older] = bUpdatedAt > aUpdatedAt ? [b, a] : [a, b]
+  // 一度も編集していない既定の一覧（初めて使う端末など。更新時刻 0）は、混ぜずに相手の一覧に置き換える
+  if (Math.min(aUpdatedAt, bUpdatedAt) === 0) return { list: newer, updatedAt: Math.max(aUpdatedAt, bUpdatedAt) }
+  const olderById = new Map(older.map((c) => [c.id, c]))
+  const newerIds = new Set(newer.map((c) => c.id))
+  const list = [
+    ...newer.map((c) => (olderById.get(c.id)?.deleted && !c.deleted ? { ...c, deleted: true } : c)),
+    ...older.filter((c) => !newerIds.has(c.id)),
+  ]
+  return { list, updatedAt: Math.max(aUpdatedAt, bUpdatedAt) }
+}
+
 export function mergeSettings(local: SharedSettings, remote: SharedSettings): SharedSettings {
-  const imp = remote.importanceUpdatedAt > local.importanceUpdatedAt ? remote : local
-  const types = remote.customerTypesUpdatedAt > local.customerTypesUpdatedAt ? remote : local
-  const interests = remote.interestsUpdatedAt > local.interestsUpdatedAt ? remote : local
-  const actions = remote.nextActionsUpdatedAt > local.nextActionsUpdatedAt ? remote : local
-  const members = remote.membersUpdatedAt > local.membersUpdatedAt ? remote : local
+  const list = (kind: CategoryKind) => {
+    const key = `${kind}UpdatedAt` as const
+    const m = mergeCategoryLists(local[kind], local[key], remote[kind], remote[key])
+    return { [kind]: m.list, [key]: m.updatedAt } as Pick<SharedSettings, typeof kind | typeof key>
+  }
   const ai = remote.aiKeyUpdatedAt > local.aiKeyUpdatedAt ? remote : local
   return {
     exhibitions: mergeExhibitions(local.exhibitions, remote.exhibitions),
-    importance: imp.importance,
-    importanceUpdatedAt: imp.importanceUpdatedAt,
-    customerTypes: types.customerTypes,
-    customerTypesUpdatedAt: types.customerTypesUpdatedAt,
-    interests: interests.interests,
-    interestsUpdatedAt: interests.interestsUpdatedAt,
-    nextActions: actions.nextActions,
-    nextActionsUpdatedAt: actions.nextActionsUpdatedAt,
-    members: members.members,
-    membersUpdatedAt: members.membersUpdatedAt,
+    ...list('importance'),
+    ...list('customerTypes'),
+    ...list('interests'),
+    ...list('nextActions'),
+    ...list('members'),
     aiKey: ai.aiKey,
     aiKeyUpdatedAt: ai.aiKeyUpdatedAt,
-  }
+  } as SharedSettings
 }
 
 export function sameSettings(a: SharedSettings, b: SharedSettings): boolean {

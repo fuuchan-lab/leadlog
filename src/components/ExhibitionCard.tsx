@@ -9,12 +9,15 @@ import { useLeaveGuard } from '../leaveGuard.ts'
 import { shrinkLogo } from '../scan/logo.ts'
 import type { Lead } from '../types.ts'
 import { DateRangePicker } from './DateRangePicker.tsx'
+import { DeleteExhibitionModal } from './DeleteExhibitionModal.tsx'
 import { HourRangePicker } from './HourRangePicker.tsx'
 import { LeadPhoto } from './LeadPhoto.tsx'
 
 interface Props {
   shared: SharedSettingsState
   leads: Lead[]
+  /** Google にログインしているか（展示会の削除の前に、控えをドライブに書き出すのに必要） */
+  loggedIn: boolean
   /** 一覧で選んだ展示会を「既存の展示会を開く」で開いた後、ホームの画面に戻る */
   onOpened: () => void
 }
@@ -39,7 +42,7 @@ const fieldsOf = (e: Exhibition): ExhibitionFields => ({
  * 「既存の展示会を開く」は、一覧で選んだ展示会をこの端末で開き、ホームの画面に戻る。
  * 展示会の一覧と内容は全員で共有し、どれを開くかは端末ごと
  */
-export function ExhibitionCard({ shared, leads, onOpened }: Props) {
+export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
   const { t, lang } = useI18n()
   const { current, exhibitions } = shared
   const [tab, setTab] = useState<FormTab>(current ? 'edit' : 'new')
@@ -47,6 +50,10 @@ export function ExhibitionCard({ shared, leads, onOpened }: Props) {
   const [saved, setSaved] = useState(false)
   const logoInput = useRef<HTMLInputElement>(null)
   const [logoError, setLogoError] = useState<string | null>(null)
+  /** 削除の確認（「本当に削除しますか？」）を出している展示会 */
+  const [deleting, setDeleting] = useState<Exhibition | null>(null)
+  /** 削除した展示会と、控えのフォルダーの名前（削除のお知らせ） */
+  const [deletedInfo, setDeletedInfo] = useState<{ name: string; folder: string } | null>(null)
   /** コピーして新規作成した時の、コピー元の展示会名 */
   const [copiedFrom, setCopiedFrom] = useState<string | null>(null)
   /** 一覧で選んでいる展示会（「既存の展示会を開く」で開く対象）。初めは、いま開いているものを選んでおく */
@@ -143,6 +150,27 @@ export function ExhibitionCard({ shared, leads, onOpened }: Props) {
       <p className="muted small">{t('exhibition.help')}</p>
       {/* 「開いている展示会」は、下の一覧の「開いています」の印で分かるので、ここでは繰り返さない */}
       {!current && <p className="banner banner-info">{t('exhibition.none')}</p>}
+      {deletedInfo && (
+        <p className="banner banner-info small" role="status">
+          {t('exhibitionDelete.done', deletedInfo)}
+        </p>
+      )}
+      {deleting && (
+        <DeleteExhibitionModal
+          exhibition={deleting}
+          leads={leads.filter((l) => belongsTo(l, deleting))}
+          settings={shared.settings}
+          loggedIn={loggedIn}
+          onCancel={() => setDeleting(null)}
+          onDeleted={(folder) => {
+            const wasCurrent = deleting.id === current?.id
+            shared.removeExhibition(deleting.id)
+            setDeletedInfo({ name: deleting.name || t('exhibition.untitled'), folder })
+            setDeleting(null)
+            if (wasCurrent) switchTab('new')
+          }}
+        />
+      )}
 
       {exhibitions.length > 0 && (
         <ul className="exhibition-list">
@@ -170,17 +198,13 @@ export function ExhibitionCard({ shared, leads, onOpened }: Props) {
                   </span>
                   <span className="exhibition-count">{t('list.count', { n: count })}</span>
                 </button>
-                {/* 展示会の削除。リードは消さず「未分類」にまとめる（あとで別の展示会に移せる） */}
+                {/* 展示会の削除。「本当に削除しますか？」を出し、控えをドライブに書き出してから表示を消す */}
                 <button
                   type="button"
                   className="icon-delete"
                   aria-label={t('exhibition.deleteNamed', { name: e.name || t('exhibition.untitled') })}
                   title={t('exhibition.deleteNamed', { name: e.name || t('exhibition.untitled') })}
-                  onClick={() => {
-                    if (confirm(t('exhibition.confirmRemove', { name: e.name || t('exhibition.untitled'), n: count }))) {
-                      shared.removeExhibition(e.id)
-                    }
-                  }}
+                  onClick={() => setDeleting(e)}
                 >
                   🗑
                 </button>
@@ -312,13 +336,7 @@ export function ExhibitionCard({ shared, leads, onOpened }: Props) {
             <div className="row">
               <button
                 className="link danger"
-                onClick={() => {
-                  const n = leads.filter((l) => belongsTo(l, current)).length
-                  if (confirm(t('exhibition.confirmRemove', { name: current.name || t('exhibition.untitled'), n }))) {
-                    shared.removeExhibition(current.id)
-                    switchTab('new')
-                  }
-                }}
+                onClick={() => setDeleting(current)}
               >
                 {t('common.delete')}
               </button>

@@ -213,9 +213,9 @@
             <li>リードを押すと、全項目と名刺の画像が見られます。電話番号・メールアドレスは押すと電話・メールができます。</li>
             <li><kbd>編集</kbd>で内容を直せます（来場日時・担当者・登録した展示会も）。</li>
             <li>編集では、名刺の写真を<kbd>📷 撮り直す</kbd>・<kbd>🖼 画像を選ぶ</kbd>で差し替えられます。AI で読み取る設定があれば、<kbd>✨ AIで再解析</kbd>で名刺をもう一度読み取れます。結果は今の内容と並べて表示されるので、<strong>反映する項目を選んで</strong><kbd>反映</kbd>、合わなければ<kbd>キャンセル</kbd>。反映しても、<kbd>保存</kbd>を押すまでは登録されません。</li>
-            <li><kbd>削除</kbd>したリードは<strong>🗑 ごみ箱</strong>に入ります。ごみ箱から<kbd>元に戻す</kbd>・<kbd>完全に削除</kbd>ができ、30日たつと自動で完全に削除されます。</li>
+            <li><kbd>削除</kbd>したリードは<strong>🗑 ごみ箱</strong>に入ります。ごみ箱から<kbd>元に戻す</kbd>・<kbd>完全に削除</kbd>ができ、30日たつと自動で一覧から消えます。一覧から消えても、データと名刺の画像は Google ドライブに残ります（下の「データを完全に消すには」を参照）。</li>
             <li>一覧の下の <kbd>🗑 この一覧をすべて削除</kbd> で、表示しているリードをまとめてごみ箱に移せます（「本当にすべて削除しますか？」と確認します）。</li>
-            <li><strong>📦 未分類</strong>は、削除した展示会のリードなど、どの展示会にも入っていないリードです。一覧の下の <kbd>まとめて移す</kbd> か、各リードの<kbd>編集</kbd>で展示会に移せます。</li>
+            <li><strong>📦 未分類</strong>は、以前の版で削除した展示会のリードや、展示会を作る前に登録したリードなど、どの展示会にも入っていないリードです。一覧の下の <kbd>まとめて移す</kbd> か、各リードの<kbd>編集</kbd>で展示会に移せます。</li>
             <li>「重複の可能性」と出たリードは、どちらかを残して整理してください（自動では消しません）。</li>
           </ul>
         </section>
@@ -247,7 +247,16 @@
           <ul>
             <li>設定 →「展示会」→ <kbd>📂 既存の展示会を開く</kbd> で、過去の展示会を開けます。どれを開くかは<strong>端末ごと</strong>なので、ブースで登録中のほかの端末には影響しません。</li>
             <li><kbd>📋 コピーして新規作成</kbd> で、会場・開場時間・ロゴを引き継いで新しい展示会を作れます（リードはコピーされません）。毎年出展する展示会に便利です。</li>
-            <li>「既存の展示会を開く」の一覧の <kbd>🗑</kbd> で展示会を削除できます。リードは消えずに「📦 未分類」にまとめられ、あとで別の展示会に移せます。</li>
+            <li>「既存の展示会を開く」の一覧の <kbd>🗑</kbd>（または編集の <kbd>削除</kbd>）で展示会を削除できます。押すと「本当に削除しますか？」と確認します。</li>
+            <li>削除の前に、控え（Excel・名刺画像・データ）を Google ドライブの「LeadLog」フォルダーに、「…_削除前の控え_日時_端末ID」という名前のフォルダーで書き出します。そのため、<strong>Google にログインしていて、オンラインの時だけ</strong>削除できます。</li>
+            <li>削除した展示会とそのリードは、全員の画面から見えなくなります。元に戻すときは、<kbd>⚙ 設定</kbd> →「Excelから読み込む」で、その控えのフォルダーを読み込みます。展示会ごと元に戻ります。</li>
+          </ul>
+          <div class="note" id="ja-full-delete">
+            <strong>データを完全に消すには：</strong>安全のため、アプリの中では展示会もリードも完全には削除しません（削除しても、データと名刺の画像は Google ドライブに残ります）。
+            完全に消したい場合は、Google ドライブを開き、「LeadLog」フォルダーの中の控えのフォルダーや、不要になったファイルを<strong>手で削除</strong>してください。
+            「LeadLog」フォルダーの <code>leads-…</code>・<code>settings-…</code> などの同期用のファイルは、アプリが使っているので消さないでください。
+          </div>
+          <ul>
             <li>設定を変えて保存しないまま <kbd>戻る</kbd> を押すと、「変更を保存しますか？」と聞かれます。</li>
           </ul>
         </section>
@@ -412,7 +421,9 @@
           </div>
           <p>On a <strong>computer</strong>, <kbd>📷 Take photo</kbd> opens the webcam. Hold the card up in the frame and press <kbd>📷 Shoot</kbd> (or the space key).</p>
           <p>The date/time and staff are recorded automatically and can be corrected later with <kbd>Edit</kbd>.</p>
-          <p>Deleted leads go to the <strong>🗑 Trash</strong>, where you can restore them or delete them permanently (they are deleted automatically after 30 days). <kbd>Delete all in this list</kbd> asks "Really delete all?" first. Deleting a show keeps its leads under <strong>📦 Unassigned</strong>; move them to another show with <kbd>Move all</kbd> or <kbd>Edit</kbd>.</p>
+          <p>Deleted leads go to the <strong>🗑 Trash</strong>, where you can restore them or delete them permanently (they are deleted automatically after 30 days). <kbd>Delete all in this list</kbd> asks "Really delete all?" first. Leads that belong to no show appear under <strong>📦 Unassigned</strong>; move them with <kbd>Move all</kbd> or <kbd>Edit</kbd>.</p>
+          <p>Deleting a show (<kbd>🗑</kbd> in the show list) asks "Delete this show?" first. Before deleting, a backup (Excel, card images, data) is written to the "LeadLog" folder in Google Drive, so you can delete a show only while logged in and online. The show and its leads are then hidden from everyone; import the backup folder with "Import from Excel" in Settings to restore it.</p>
+          <div class="note"><strong>To delete data permanently:</strong> for safety, nothing is permanently deleted inside the app (deleted shows and leads, and their card images, stay in Google Drive). To delete them permanently, open Google Drive and delete the backup folders and other files you no longer need in the "LeadLog" folder by hand. Do not delete the sync files such as <code>leads-…</code> and <code>settings-…</code>, which the app uses.</div>
         </section>
 
         <section>

@@ -26,6 +26,12 @@ export interface Exhibition {
   createdAt: number
   updatedAt: number
   deleted?: boolean
+  /**
+   * 控え（Excel・名刺画像・データ）をドライブに書き出してから削除した。この展示会のリードも表示しない
+   * （「未分類」にも出さない）。控えを「読み込む」と、展示会ごと元に戻る。
+   * これより前のバージョンで削除した展示会（控えが無い）のリードは、今まで通り「未分類」に出す
+   */
+  archived?: boolean
 }
 
 /** 会期の最大日数 */
@@ -105,6 +111,7 @@ export function parseExhibition(x: unknown): Exhibition | null {
     createdAt: Number(e.createdAt) || 0,
     updatedAt: Number(e.updatedAt) || 0,
     ...(e.deleted ? { deleted: true } : {}),
+    ...(e.deleted && e.archived ? { archived: true } : {}),
   }
 }
 
@@ -158,5 +165,16 @@ export function belongsTo(lead: Pick<Lead, 'exhibitionId' | 'exhibition'>, ex: E
  * （展示会を削除した時のリードや、展示会を作る前に登録したリード）
  */
 export function isUnassigned(lead: Pick<Lead, 'exhibitionId' | 'exhibition'>, exhibitions: Exhibition[]): boolean {
-  return !exhibitions.some((e) => !e.deleted && belongsTo(lead, e))
+  return !exhibitions.some((e) => (!e.deleted || e.archived) && belongsTo(lead, e))
+}
+
+/**
+ * 表示しないリードか。控えを書き出してから削除した展示会のリードで、ほかの（削除していない）展示会にも入っていないもの。
+ * データは端末とドライブにそのまま残す（控えを読み込んで展示会を戻すと、また表示される）
+ */
+export function isArchivedLead(lead: Pick<Lead, 'exhibitionId' | 'exhibition'>, exhibitions: Exhibition[]): boolean {
+  return (
+    exhibitions.some((e) => e.deleted && e.archived && belongsTo(lead, e)) &&
+    !exhibitions.some((e) => !e.deleted && belongsTo(lead, e))
+  )
 }

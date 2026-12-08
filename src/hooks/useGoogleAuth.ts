@@ -47,6 +47,11 @@ function loadCachedAccount(): DriveAccount | null {
   }
 }
 
+/** 前回ログインしたアカウントのメールアドレス（起動してすぐ、ログインの復元を待たずに使うため） */
+export function cachedAccountEmail(): string | null {
+  return loadCachedAccount()?.email ?? null
+}
+
 function saveCachedAccount(account: DriveAccount | null) {
   try {
     if (account) localStorage.setItem(ACCOUNT_KEY, JSON.stringify(account))

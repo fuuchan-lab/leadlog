@@ -5,7 +5,8 @@
  * - leads-<端末ID>.json … その端末が最後に更新したリード（端末ごとに分けて、同時に書いても消し合わない。詳しくは syncMerge.ts）
  * - card-<画像ID>.jpg … 補正した名刺・バッジの画像（名前が重ならないので、どの端末が書いても衝突しない）
  * - device-<端末ID>.json … 使っている端末の登録（最大 MAX_DEVICES 台。devices.ts）
- * - settings.json … 全員共通の設定（展示会・重要度・顧客の種類）
+ * - settings-<端末ID>.json … 全員共通の設定（展示会・重要度・顧客の種類など）。リードと同じく端末ごとに分けて書き、
+ *   読む時に全員分を合わせる（同時に書いても消し合わない）。以前の版の settings.json も、読む時に合わせる
  * - LeadLog_*.xlsx … Excel に書き出したもの
  *
  * 他の端末の画像は、一覧で表示する時に必要な分だけ取りに行く（展示会場の回線に負担をかけないため）。
@@ -13,7 +14,7 @@
 import { deletePhotos, getAllLeads, getUnsyncedPhotos, markLeadsSynced, markPhotoSynced, putLeads } from './db.ts'
 import { currentAuthor, getDeviceId } from './device.ts'
 import { ensureRegistered } from './devices.ts'
-import { deleteFile, downloadText, ensureFolder, listFolderFiles, uploadFile, type DriveFile } from './drive.ts'
+import { downloadText, ensureFolder, listFolderFiles, uploadFile, type DriveFile } from './drive.ts'
 import {
   isSettingsDirty,
   loadSettings,
@@ -34,7 +35,10 @@ export interface SyncResult {
 }
 
 const INDEX_KEY = 'leadlog-drive-index'
-const SETTINGS_FILE = 'settings.json'
+/** 以前の版が全員で1つに書いていた設定のファイル。今は読むだけ（古い版の端末の変更も取りこぼさないため） */
+const LEGACY_SETTINGS_FILE = 'settings.json'
+const SETTINGS_FILE_RE = /^settings-([a-z0-9]{8})\.json$/
+const settingsFileName = (deviceId: string) => `settings-${deviceId}.json`
 
 /** ドライブのファイルID → 前回取り込んだ時の更新時刻 */
 function loadIndex(): Record<string, string> {
@@ -61,33 +65,42 @@ export function clearSyncIndex() {
   }
 }
 
-/** 共通の設定。ドライブ側が変わっていれば取り込み、この端末に変更があれば合わせてから書き出す */
+/**
+ * 共通の設定。ほかの端末のファイル（と以前の settings.json）が変わっていれば取り込んで合わせ、
+ * この端末に変更があれば、この端末のファイルにだけ書き出す。
+ * 1つのファイルを全員で上書きしないので、何人かが同時に設定を変えても、互いの変更を消さない
+ */
 async function syncSettings(files: DriveFile[], folderId: string, index: Record<string, string>, lang: 'ja' | 'en') {
-  const file = files.find((f) => f.name === SETTINGS_FILE)
+  const ownName = settingsFileName(getDeviceId())
+  const own = files.find((f) => f.name === ownName)
+  const others = files.filter((f) => f.name !== ownName && (f.name === LEGACY_SETTINGS_FILE || SETTINGS_FILE_RE.test(f.name)))
   const wasDirty = isSettingsDirty()
   setSettingsDirty(false) // 同期中にこの端末で変更された分を取りこぼさないよう、先に外しておく
   let changedLocal = false
   try {
     const local = loadSettings(lang)
     let merged = local
-    if (file && index[file.id] !== file.modifiedTime) {
-      merged = mergeSettings(local, parseSettings(await downloadText(file.id), local))
-      if (!sameSettings(merged, local)) {
-        saveSettings(merged)
-        changedLocal = true
-      }
+    const read: DriveFile[] = []
+    for (const f of others) {
+      if (index[f.id] === f.modifiedTime) continue
+      merged = mergeSettings(merged, parseSettings(await downloadText(f.id), merged))
+      read.push(f)
     }
-    if (!file || wasDirty) {
+    if (!sameSettings(merged, local)) {
+      saveSettings(merged)
+      changedLocal = true
+    }
+    // 取り込み終わってから印を付ける（途中で失敗したら、次の同期で読み直す）
+    for (const f of read) index[f.id] = f.modifiedTime
+    if (!own || wasDirty) {
       const up = await uploadFile({
-        id: file?.id,
-        name: SETTINGS_FILE,
+        id: own?.id,
+        name: ownName,
         mimeType: 'application/json',
         blob: new Blob([serializeSettings(merged)], { type: 'application/json' }),
         parentId: folderId,
       })
       index[up.id] = up.modifiedTime
-    } else {
-      index[file.id] = file.modifiedTime
     }
     saveIndex(index)
   } catch (e) {
@@ -156,18 +169,8 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
     saveIndex(index)
     await markLeadsSynced(pending.map((l) => ({ id: l.id, updatedAt: l.updatedAt })))
     uploaded = pending.length
-
-    // 削除したリードの画像も、ドライブから消す
-    const photoIds = new Map(files.filter((f) => f.name.startsWith('card-')).map((f) => [f.name, f.id]))
-    for (const l of pending) {
-      const fileId = l.deleted && l.photoId ? photoIds.get(photoFileName(l.photoId)) : undefined
-      if (!fileId) continue
-      try {
-        await deleteFile(fileId)
-      } catch {
-        // すでに消えている場合など。リードの削除は伝わっているので、やり直さない
-      }
-    }
+    // 削除したリードの画像は、ドライブからは消さない（安全のため、アプリの中では完全には削除しない。
+    // 完全に消す時は、Google ドライブで手で消してもらう）
   }
 
   return { changedLocal, uploaded }
