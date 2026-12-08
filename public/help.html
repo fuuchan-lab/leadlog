@@ -134,12 +134,12 @@
           <table>
             <tr><th>端末</th><th>使えるもの</th></tr>
             <tr><td>iPhone・iPad（iOS / iPadOS 16.4 以降。iPhone 8 以降）</td><td>すべての機能</td></tr>
-            <tr><td>iPhone・iPad（iOS / iPadOS 15.4〜16.3。iPhone 7・6s・初代 SE など）</td><td>登録・一覧・共有などは使えます。名刺の文字は、以前の読み取り方式で読みます（氏名の読み取りが弱く、名刺の向きの自動補正はありません）</td></tr>
+            <tr><td>iPhone・iPad（iOS / iPadOS 15.4〜16.3。iPhone 7・6s・初代 SE など）</td><td>すべての機能。ただし、名刺の文字の読み取りに時間がかかります（1枚あたり数十秒が目安）</td></tr>
             <tr><td>Android（最新の Chrome。目安は Android 10 以降）</td><td>すべての機能</td></tr>
             <tr><td>パソコン（Chrome・Edge・Safari・Firefox の最新版）</td><td>すべての機能</td></tr>
           </table>
           <div class="note">
-            iOS 15.3 以前の iPhone・iPad では動きません。古い機種で氏名がうまく読めない時は、設定の「AIで読み取る」を使うか、手で直してください。
+            iOS 15.3 以前の iPhone・iPad では動きません。古い機種で読み取りを待てない時は、設定の「AIで読み取る」を使うと速く読めます。
             上の表は目安です（すべての機種で確かめたものではありません）。
           </div>
           <h3>① アプリを開く・ホーム画面に置く</h3>
@@ -325,7 +325,7 @@
             <li>読み取れなかった項目は、手で入力してください。</li>
             <li>名刺の向き（横倒し・逆さま）は自動で直します。直らなかった時は、「範囲を合わせる」の <kbd>回転</kbd> で向きを合わせてから読み取ります。</li>
             <li>氏名がうまく読めない場合は、設定の「AIで読み取る」を使うと大きく改善します。</li>
-            <li>古い iPhone（iPhone 7 など）では、以前の読み取り方式になります（<a href="#ja-devices">対応機種</a>）。</li>
+            <li>古い iPhone（iPhone 7 など）では、読み取りに時間がかかります（<a href="#ja-devices">対応機種</a>）。</li>
             <li>「AIのAPIキーが使えなかった」と出る場合は、設定の <kbd>接続を確かめる</kbd>で確認し、キーを入れ直してください（キーが無効になっている・利用上限や無料枠の上限に達している、なども原因になります）。</li>
           </ul>
           <h3>パソコンのカメラで撮ると、名刺までぼやける</h3>
@@ -424,11 +424,11 @@
           <table>
             <tr><th>Device</th><th>What works</th></tr>
             <tr><td>iPhone / iPad on iOS / iPadOS 16.4 or later (iPhone 8 and newer)</td><td>Everything</td></tr>
-            <tr><td>iPhone / iPad on iOS / iPadOS 15.4-16.3 (iPhone 7, 6s, first SE)</td><td>Adding, listing and sharing work. Card text is read with the older on-device OCR (weaker on names, no automatic rotation)</td></tr>
+            <tr><td>iPhone / iPad on iOS / iPadOS 15.4-16.3 (iPhone 7, 6s, first SE)</td><td>Everything, but reading a card takes longer (tens of seconds per card)</td></tr>
             <tr><td>Android with current Chrome (roughly Android 10 or later)</td><td>Everything</td></tr>
             <tr><td>Computer with current Chrome, Edge, Safari or Firefox</td><td>Everything</td></tr>
           </table>
-          <div class="note">iOS 15.3 or earlier is not supported. On older phones, use AI reading or fix the name by hand. This table is a guide; not every model has been tested.</div>
+          <div class="note">iOS 15.3 or earlier is not supported. On older phones, AI reading is faster. This table is a guide; not every model has been tested.</div>
         </section>
 
         <section>

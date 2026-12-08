@@ -22,6 +22,8 @@ export interface PaddleEngine {
   /** 認識の文字の一覧（1行に1文字。モデルの出力の番号は、先頭に「空き」を足した並び） */
   chars: string[]
   tensor: (data: Float32Array, dims: number[]) => unknown
+  /** 文字の場所を探す時の、画像の長辺の上限（省略すると DET_MAX_SIDE。遅い端末では小さくする） */
+  detMaxSide?: number
 }
 
 export interface Box {
@@ -155,7 +157,7 @@ export function boxesFromMap(prob: ArrayLike<number>, w: number, h: number): Box
 
 /** 文字のある四角を探す（画像の座標） */
 export async function detect(engine: PaddleEngine, img: RGBAImage): Promise<Box[]> {
-  const s = Math.min(1, DET_MAX_SIDE / Math.max(img.width, img.height))
+  const s = Math.min(1, (engine.detMaxSide ?? DET_MAX_SIDE) / Math.max(img.width, img.height))
   const w = Math.max(32, Math.round((img.width * s) / 32) * 32)
   const h = Math.max(32, Math.round((img.height * s) / 32) * 32)
   const rgb = resizeRgb(img, { x0: 0, y0: 0, x1: img.width, y1: img.height }, w, h)

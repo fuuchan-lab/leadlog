@@ -49,26 +49,51 @@ async function download(path: string, onBytes: (n: number) => void): Promise<Arr
   return out.buffer
 }
 
-let supported: boolean | null = null
+let fast: boolean | null = null
 
-/** この端末で PaddleOCR を動かせるか（WebAssembly の SIMD が要る。iPhone は iOS 16.4 から） */
-export function canRunPaddle(): boolean {
-  if (supported === null) {
+/** この端末で、速い実行用の部品を動かせるか（WebAssembly の SIMD が要る。iPhone は iOS 16.4 から） */
+function canRunFast(): boolean {
+  if (fast === null) {
     try {
       // SIMD の命令を1つだけ含む、小さな WebAssembly のモジュール。対応していれば「正しい」と判定される
       const probe = [0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]
-      supported = typeof WebAssembly === 'object' && WebAssembly.validate(new Uint8Array(probe))
+      fast = WebAssembly.validate(new Uint8Array(probe))
     } catch {
-      supported = false
+      fast = false
     }
   }
-  return supported
+  return fast
+}
+
+/** 古い端末で、文字の場所を探す時の画像の長辺 */
+const LEGACY_DET_MAX_SIDE = 704
+
+/**
+ * 実行用の部品（ONNX Runtime）を読み込む。
+ * 古い端末（iOS 15 の iPhone 7 など。SIMD が無い）では、SIMD を使わない部品のある以前の版（1.18）を使う。計算は数倍遅い
+ */
+async function loadRuntime() {
+  if (canRunFast()) {
+    const ort = await import('onnxruntime-web/wasm')
+    // GitHub Pages では複数スレッド（SharedArrayBuffer）を使えないので、1スレッドで動かす
+    ort.env.wasm.numThreads = 1
+    return ort
+  }
+  // 以前の版は型の書き方が違って読み込めないので、今の版の型として扱う（ここで使う部分は同じ形）
+  // @ts-expect-error 以前の版の型定義は、モジュールの形になっていない
+  const ort = (await import('onnxruntime-web-legacy/wasm')) as typeof import('onnxruntime-web/wasm')
+  const wasm = ort.env.wasm as unknown as { numThreads: number; simd: boolean; proxy: boolean; wasmPaths: Record<string, string> }
+  wasm.numThreads = 1
+  wasm.simd = false
+  wasm.proxy = false
+  wasm.wasmPaths = {
+    'ort-wasm.wasm': new URL('../../node_modules/onnxruntime-web-legacy/dist/ort-wasm.wasm', import.meta.url).href,
+  }
+  return ort
 }
 
 /** モデルを読み込んで、読み取りの準備をする（2回目からはすぐ返る）。onProgress は 0〜1 */
 export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngine> {
-  // 古い端末（iOS 16.3 以前など）は、動かすのに必要な機能が無い。数十MB を読み込む前にやめる（呼び出し側は以前の方法で読む）
-  if (!canRunPaddle()) return Promise.reject(new Error('ocr-unsupported'))
   enginePromise ??= (async () => {
     let loaded = 0
     const onBytes = (n: number) => {
@@ -77,13 +102,11 @@ export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngi
     }
     // 大きい部品なので、使う時だけ読み込む
     const [ort, det, rec, dict] = await Promise.all([
-      import('onnxruntime-web/wasm'),
+      loadRuntime(),
       download(FILES.det.path, onBytes),
       download(FILES.rec.path, onBytes),
       download(FILES.dict.path, onBytes),
     ])
-    // GitHub Pages では複数スレッド（SharedArrayBuffer）を使えないので、1スレッドで動かす
-    ort.env.wasm.numThreads = 1
     const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' } as const
     const detSession = await ort.InferenceSession.create(new Uint8Array(det), options)
     const recSession = await ort.InferenceSession.create(new Uint8Array(rec), options)
@@ -95,6 +118,8 @@ export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngi
       rec: recSession as unknown as OrtSession,
       chars,
       tensor: (data: Float32Array, dims: number[]) => new ort.Tensor('float32', data, dims),
+      // 古い端末は計算が数倍遅いので、文字の場所を探す画像を小さくして、待ち時間を減らす
+      detMaxSide: canRunFast() ? undefined : LEGACY_DET_MAX_SIDE,
     }
     return engine
   })().catch((e: unknown) => {
