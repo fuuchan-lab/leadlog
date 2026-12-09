@@ -33,3 +33,10 @@ android/*.idsig
 android/local.properties
 *.keystore
 *.jks
+android-paid/.gradle/
+android-paid/build/
+android-paid/app/build/
+android-paid/*.aab
+android-paid/*.apk
+android-paid/*.idsig
+android-paid/local.properties
