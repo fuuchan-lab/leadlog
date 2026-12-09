@@ -61,6 +61,28 @@ export default function App() {
   }, [adFreeChecked, adFree])
   const noAds = shared.settings.aiKey !== '' || !adFreeChecked || adFree.free
 
+  // ログインしていて電波のある時に、名刺の読み取りの部品を先にダウンロードしておく（会場で最初の1枚からすぐ読めるように）。
+  // 保存済みなら取りに行かない。データ節約モードの時はしない（最初に読み取る時に取りに行く）
+  const loggedIn = auth.account !== null
+  useEffect(() => {
+    if (!loggedIn) return
+    const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true
+    if (saveData) return
+    let timer: number | undefined
+    const start = () => {
+      if (!navigator.onLine) return
+      clearTimeout(timer)
+      // ログイン直後の同期を先に済ませる
+      timer = window.setTimeout(() => void import('./scan/paddleOcr.ts').then((m) => m.prefetchPaddle()), 8000)
+    }
+    start()
+    window.addEventListener('online', start)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('online', start)
+    }
+  }, [loggedIn])
+
   const lists = useMemo(
     () => ({
       importance: shared.importance,

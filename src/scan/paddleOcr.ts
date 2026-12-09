@@ -49,6 +49,12 @@ async function download(path: string, onBytes: (n: number) => void): Promise<Arr
   return out.buffer
 }
 
+/** 実行用の部品（ONNX Runtime の wasm）。速い版と、古い端末用の版（SIMD を使わない） */
+const RUNTIME_WASM = {
+  fast: new URL('../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', import.meta.url).href,
+  legacy: new URL('../../node_modules/onnxruntime-web-legacy/dist/ort-wasm.wasm', import.meta.url).href,
+}
+
 let fast: boolean | null = null
 
 /** この端末で、速い実行用の部品を動かせるか（WebAssembly の SIMD が要る。iPhone は iOS 16.4 から） */
@@ -87,7 +93,7 @@ async function loadRuntime() {
   wasm.simd = false
   wasm.proxy = false
   wasm.wasmPaths = {
-    'ort-wasm.wasm': new URL('../../node_modules/onnxruntime-web-legacy/dist/ort-wasm.wasm', import.meta.url).href,
+    'ort-wasm.wasm': RUNTIME_WASM.legacy,
   }
   return ort
 }
@@ -127,4 +133,36 @@ export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngi
     throw e
   })
   return enginePromise
+}
+
+/** ダウンロードした部品を入れておく場所（vite.config.ts の runtimeCaching と同じ名前。読み取りの時は、ここから読む） */
+const CACHE_NAME = 'paddle-ocr'
+let prefetching: Promise<void> | null = null
+
+/**
+ * 読み取りに使う部品（モデル・辞書・実行用の wasm。合わせて約 30MB）を、先にダウンロードして端末に保存しておく。
+ * 電波のあるうちに済ませておけば、会場では最初の1枚からすぐ読める。
+ * 保存済みのものは取りに行かない。計算の準備（メモリに広げる）はしないので、画面は重くならない。失敗しても何もしない
+ */
+export function prefetchPaddle(): Promise<void> {
+  prefetching ??= (async () => {
+    if (ready || typeof caches === 'undefined') return
+    const urls = [...Object.values(FILES).map((f) => urlOf(f.path)), canRunFast() ? RUNTIME_WASM.fast : RUNTIME_WASM.legacy]
+    const cache = await caches.open(CACHE_NAME)
+    // 大きいので1つずつ（ほかの通信の邪魔をしないように）
+    for (const url of urls) {
+      if (!navigator.onLine) return
+      if (await caches.match(url)) continue
+      const res = await fetch(url)
+      if (!res.ok) throw new Error(`ocr-prefetch-failed: ${url} ${res.status}`)
+      // Service Worker が動いていれば、読み込んだ時に保存される（CacheFirst）。動いていない時（初めて開いた時など）は、ここで保存する
+      if (navigator.serviceWorker?.controller) await res.arrayBuffer()
+      else await cache.put(url, res)
+    }
+  })()
+    .catch((e: unknown) => console.warn('[ocr-prefetch]', e))
+    .finally(() => {
+      prefetching = null
+    })
+  return prefetching
 }
