@@ -4,6 +4,7 @@
  * 再訪問時は有効なトークンを再利用、期限切れなら無言で再取得を試みる。
  */
 
+import { checkAdsAllowlist } from './adsOff.ts'
 import { createTokenWaiter } from './tokenWaiter.ts'
 
 export const driveConfig = {
@@ -245,6 +246,7 @@ export async function fetchUserInfo(): Promise<UserInfo> {
   try {
     const res = await driveFetch('https://www.googleapis.com/oauth2/v2/userinfo')
     const data = (await res.json()) as { email?: string; name?: string; picture?: string }
+    void checkAdsAllowlist(driveFetch, data.email) // 広告を出さない人なら、広告を消す
     return { email: data.email ?? null, name: data.name ?? null, picture: data.picture ?? null }
   } catch {
     return { email: null, name: null, picture: null }

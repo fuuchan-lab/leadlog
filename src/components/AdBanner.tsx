@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAdsOff } from '../adsOff.ts'
 import { ADSENSE_CLIENT, ADSENSE_SLOT, isAndroidApp } from '../adsense.ts'
 
 declare global {
@@ -20,12 +21,13 @@ const GIVE_UP_MS = 15000
  * push の失敗）は、空白の枠を残さないよう、広告の DOM（.ad-banner ごと）を消す
  */
 export function AdBanner({ disabled = false }: { disabled?: boolean }) {
+  const adsOff = useAdsOff()
   const requested = useRef(false)
   const insRef = useRef<HTMLModElement>(null)
   const [removed, setRemoved] = useState(false)
 
   useEffect(() => {
-    if (!enabled || disabled) return
+    if (!enabled || disabled || adsOff) return
     const ins = insRef.current
     if (!ins) return
 
@@ -62,9 +64,9 @@ export function AdBanner({ disabled = false }: { disabled?: boolean }) {
       observer.disconnect()
       window.clearTimeout(timer)
     }
-  }, [disabled])
+  }, [disabled, adsOff])
 
-  if (!enabled || disabled || removed) return null
+  if (!enabled || disabled || adsOff || removed) return null
   return (
     <div className="ad-banner">
       <ins
