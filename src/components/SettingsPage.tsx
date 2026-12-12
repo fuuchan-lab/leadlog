@@ -6,6 +6,7 @@ import { driveConfig, ensureFolder, ensureFreshToken, listSubfolders, type Drive
 import type { SharedSettingsState } from '../hooks/useSharedSettings.ts'
 import type { Lang } from '../i18n/context.ts'
 import { useI18n } from '../i18n/useI18n.ts'
+import { BusyNotice } from './BusyNotice.tsx'
 import { ImportDataMissingError, importFromDriveFolder, importFromZip, type ImportResult } from '../importPackage.ts'
 import { isOcrReady, prepareOcr } from '../scan/ocr.ts'
 import { belongsTo } from '../exhibitions.ts'
@@ -35,7 +36,7 @@ interface Props {
 
 type ExportState =
   | { status: 'idle' }
-  | { status: 'busy' }
+  | { status: 'busy'; to: 'drive' | 'device' }
   | { status: 'done'; name: string; id?: string; isFolder?: boolean }
   | { status: 'error'; detail?: string; popupBlocked?: boolean }
 
@@ -77,7 +78,7 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
     // ブラウザは、ボタンを押した操作から離れたポップアップを止める。ドライブに保存する時は、ログインが必要なら
     // 最初の await より前（この押下の直後）にその場で開き、Excel の生成などはトークンが届いてから行う
     const tokenReady = to === 'drive' ? ensureFreshToken() : Promise.resolve()
-    setExp({ status: 'busy' })
+    setExp({ status: 'busy', to })
     try {
       await tokenReady
       // Excel 出力のライブラリは、使う時だけ読み込む
@@ -297,16 +298,20 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
             disabled={!loggedIn || targets.length === 0 || exp.status === 'busy'}
             onClick={() => void runExport('drive')}
           >
-            {exp.status === 'busy' ? t('export.busy') : t('export.button')}
+            {exp.status === 'busy' && exp.to === 'drive' ? t('export.busy') : t('export.button')}
           </button>
           <button
             className="secondary"
             disabled={targets.length === 0 || exp.status === 'busy'}
             onClick={() => void runExport('device')}
           >
-            {t('export.download')}
+            {exp.status === 'busy' && exp.to === 'device' ? t('export.busy') : t('export.download')}
           </button>
         </div>
+        {/* 書き出しは、名刺の画像が多いと時間がかかる。終わるまで砂時計を出す（止まっていないと分かるように） */}
+        {exp.status === 'busy' && (
+          <BusyNotice text={t(exp.to === 'device' ? 'export.busyZip' : 'export.busyDrive')} />
+        )}
         {!loggedIn && <p className="muted small">{t('export.needLogin')}</p>}
         {targets.length === 0 && <p className="muted small">{t('export.noRecords')}</p>}
         {exp.status === 'done' && (
@@ -379,7 +384,8 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
               </div>
             </label>
           ))}
-        {imp.status === 'busy' && <p className="muted small">{t('import.busy')}</p>}
+        {imp.status === 'loadingFolders' && <BusyNotice text={t('import.busyFolders')} />}
+        {imp.status === 'busy' && <BusyNotice text={t('import.busyLong')} />}
         {imp.status === 'done' && (
           <p className="ok" role="status">
             {t('import.done', { n: imp.result.imported, withPhoto: imp.result.withPhoto })}

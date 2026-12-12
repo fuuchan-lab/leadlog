@@ -8,6 +8,7 @@ import type { SharedSettings } from '../settings.ts'
 import { syncNow } from '../sync.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import type { Lead } from '../types.ts'
+import { BusyNotice } from './BusyNotice.tsx'
 
 interface Props {
   exhibition: Exhibition
@@ -88,6 +89,7 @@ export function DeleteExhibitionModal({ exhibition, leads, settings, loggedIn, o
             {t('exhibitionDelete.failed')} ({error})
           </p>
         )}
+        {busy && <BusyNotice text={t('exhibitionDelete.busyLong')} />}
         <div className="confirm-actions">
           <button className="secondary" onClick={onCancel} disabled={busy} autoFocus>
             {t('common.cancel')}
