@@ -32,6 +32,17 @@ let accessToken: string | null = null
 /** メモリ上のアクセストークンの期限 (ms)。切れていたら、ユーザーの操作の直後に取り直すために使う */
 let tokenExpiresAt = 0
 let folderIdCache: string | null = null
+/**
+ * 前回ログインしたアカウントのメールアドレス。Google に伝えると、アカウントを選ぶ画面を飛ばせる
+ * （Google にそのアカウントでログイン済みなら、ポップアップは開いてすぐ閉じる）
+ */
+let loginHint: string | null = null
+/** ドライブへのアクセスのチェックを外された後は、次のログインで確認画面を必ず出す（チェックを入れ直せるように） */
+let forceConsent = false
+
+export function setLoginHint(email: string | null) {
+  loginHint = email
+}
 
 export function isDriveConfigured(): boolean {
   return driveConfig.clientId.trim() !== '' && driveConfig.clientId.trim() !== 'YOUR_GOOGLE_CLIENT_ID'
@@ -113,7 +124,8 @@ const LOGIN_TIMEOUT_MS = 3 * 60_000
 
 /**
  * アクセストークンを取得する。
- * 初回（トークンなし）は consent、以降は無言の再取得 ('')。アカウント切替は select_account。
+ * 確認画面は、まだ許可していない時だけ Google が出す（prompt ''）。毎回 consent にすると、許可済みでも
+ * ログインのたびにアカウント選択と確認画面を通ることになるため。アカウント切替は select_account。
  * ブラウザは、ユーザーの操作から離れたポップアップを止める (popup_failed_to_open)。そのため Google のスクリプトが
  * 読み込み済みなら、await を挟まずにその場で requestAccessToken を呼ぶ（呼び出し元も、操作の直後に呼ぶこと）。
  */
@@ -136,17 +148,22 @@ function requestToken(interactive: boolean, promptOverride: string | null): Prom
       }
       // ログインの確認画面では、項目ごとにチェックを外して許可できる。ドライブへのアクセスが外されていたら失敗にする
       if (!google.accounts.oauth2.hasGrantedAllScopes(res, DRIVE_SCOPE)) {
+        forceConsent = true
         waiter.fail('drive_scope_not_granted')
         return
       }
       accessToken = res.access_token
+      forceConsent = false
       storeToken(res.access_token, res.expires_in)
       waiter.resolve(res.access_token)
     },
     // ログイン画面を閉じた・開けなかった場合など。これがないと処理が終わらず「接続中」のままになる
     error_callback: (err) => waiter.fail(err.type),
   })
-  client.requestAccessToken({ prompt: promptOverride ?? (interactive && !accessToken ? 'consent' : '') })
+  const prompt = promptOverride ?? (interactive && forceConsent ? 'consent' : '')
+  // アカウントを選び直す時は、前回のアカウントを伝えない
+  const hint = prompt === 'select_account' ? undefined : (loginHint ?? undefined)
+  client.requestAccessToken(hint ? { prompt, login_hint: hint } : { prompt })
   return waiter.promise
 }
 

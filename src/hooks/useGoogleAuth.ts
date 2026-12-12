@@ -11,6 +11,7 @@ import {
   getAccessToken,
   hasSession,
   isDriveConfigured,
+  setLoginHint,
   setSession,
   signOutDrive,
   restoreStoredToken,
@@ -82,6 +83,8 @@ export function useGoogleAuth() {
         return false
       }
       setConnecting(true)
+      // 前回のアカウントを Google に伝えて、アカウントを選ぶ画面を飛ばす（選び直す時は伝えない）
+      setLoginHint(prompt === 'select_account' ? null : (loadCachedAccount()?.email ?? null))
       try {
         if (restoring) {
           // 前回のトークンが有効ならそれを使う（サードパーティCookieを止めるブラウザでは無言の再取得が失敗するため）
@@ -150,6 +153,7 @@ export function useGoogleAuth() {
   }, [connect, say])
 
   const signOut = useCallback(() => {
+    setLoginHint(null)
     signOutDrive()
     clearSyncIndex()
     saveCachedAccount(null)
