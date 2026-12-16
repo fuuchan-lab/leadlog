@@ -7,7 +7,7 @@ TWA は端末の Chrome で動くので、Google ログイン（ポップアッ�
 
 1. 公開先: `https://leadlog.doitmyself.net/`（`public/CNAME` 済み。Value-Domain で CNAME `leadlog` → `fuuchan-lab.github.io` を設定する）
 2. OAuth クライアント（プロジェクト「LeadLog」）の「承認済みの JavaScript 生成元」に公開先を登録済み。
-   多くの人に使ってもらう場合は、OAuth 同意画面を「本番環境」に切り替える（テスト中はテストユーザーだけがログインできる）。
+   OAuth 同意画面は「本番環境」に公開済み（どの Google アカウントでもログインでき、未確認アプリの警告も出ない）。
 3. アイコンは用意済み（`public/icon-*.png`・`icon-maskable-*.png`・`apple-touch-icon.png`・favicon）。
 4. プライバシーポリシー（`public/privacy.html`）の内容・連絡先を確認する。
 5. ストア用の画像（フィーチャーグラフィック 1024×500、スクリーンショット）を用意する。

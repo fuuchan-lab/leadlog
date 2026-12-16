@@ -58,7 +58,8 @@ npm run build    # dist/ に出力
 
 Google ログインは、Google Cloud のプロジェクト「LeadLog」の OAuth クライアント「LeadLog Web」を使います（`src/drive.ts`）。
 「承認済みの JavaScript 生成元」には `https://leadlog.doitmyself.net`・`https://fuuchan-lab.github.io`・`http://localhost:5173`・`http://localhost:4173` を登録済み。
-OAuth 同意画面が「テスト中」の間は、テストユーザーに登録したアカウントだけがログインできます。
+OAuth 同意画面は「本番環境」に公開済み（2026-12-16）。どの Google アカウントでもログインでき、「Google で確認されていません」の警告も出ません。
+権限は drive.file・userinfo.email・userinfo.profile（どれも機密性の低いスコープ）だけにしておくこと。機密性の高いスコープを足すと Google の審査が必要になり、審査が通るまで警告が出ます。
 別のクライアントを使う場合は `.env.example` を参照してください。
 
 Android アプリとしての公開手順は [docs/android.md](docs/android.md) を参照してください。
