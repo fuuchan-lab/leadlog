@@ -235,7 +235,14 @@ function findTitle(line: string): string {
   })
   if (found.length === 0) return ''
   // 長い語を優先（「代表取締役」と「取締役」が両方当たる場合など）
-  return found.sort((a, b) => b.length - a.length)[0]
+  const title = found.sort((a, b) => b.length - a.length)[0]
+  // カタカナの役職は、前に続くカタカナも役職の一部（「アプリケーションエンジニア」「セールスマネージャー」）
+  if (/^[ァ-ヶ]/.test(title)) {
+    const at = line.search(looseRe(title))
+    const before = at > 0 ? /[ァ-ヶー・]+$/.exec(line.slice(0, at)) : null
+    if (before) return before[0] + title
+  }
+  return title
 }
 
 /** 行から役職を取り除く */

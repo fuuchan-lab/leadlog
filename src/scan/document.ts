@@ -101,7 +101,10 @@ export function detectDocument(img: RGBAImage): Quad | null {
   const bg = borderMeanColor(img)
   const colorDist = new Uint8Array(gray.length)
   for (let i = 0, p = 0; i < colorDist.length; i++, p += 4) {
-    const d = Math.hypot(img.data[p] - bg[0], img.data[p + 1] - bg[1], img.data[p + 2] - bg[2])
+    const dr = img.data[p] - bg[0]
+    const dg = img.data[p + 1] - bg[1]
+    const db = img.data[p + 2] - bg[2]
+    const d = Math.sqrt(dr * dr + dg * dg + db * db)
     colorDist[i] = Math.min(255, Math.round(d))
   }
   const td = Math.max(20, otsuThreshold(colorDist))
@@ -306,7 +309,7 @@ function findLines(grad: { mag: Float32Array; gx: Float32Array; gy: Float32Array
       const y = (i - x) / width
       if (Math.abs(x * l.c + y * l.s - l.rho) > 2) continue
       // 変わり目の向きが直線に直角に近い画素だけ（交わる別の輪郭を除く）
-      const m = Math.hypot(gx[i], gy[i]) || 1
+      const m = Math.sqrt(gx[i] * gx[i] + gy[i] * gy[i]) || 1
       if (Math.abs(gx[i] * l.c + gy[i] * l.s) / m < 0.85) continue
       const w = Math.min(mag[i], 60)
       n += w
@@ -481,7 +484,8 @@ export function gradients(img: RGBAImage): { mag: Float32Array; gx: Float32Array
         const k = blur[i + width + 1]
         const sx = cc + 2 * f + k - (a + 2 * d + g)
         const sy = g + 2 * h + k - (a + 2 * b + cc)
-        const m = Math.hypot(sx, sy) / 4
+        // Math.hypot は遅い（この繰り返しが、輪郭を探す時間の大半だった）ので、平方根で求める
+        const m = Math.sqrt(sx * sx + sy * sy) / 4
         if (m > mag[i]) {
           mag[i] = m
           gx[i] = sx
@@ -559,7 +563,7 @@ function plausibleQuad(q: Quad, width: number, height: number): boolean {
     const c = q[(i + 1) % 4]
     const v1 = { x: a.x - b.x, y: a.y - b.y }
     const v2 = { x: c.x - b.x, y: c.y - b.y }
-    const cos = (v1.x * v2.x + v1.y * v2.y) / (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y) || 1)
+    const cos = (v1.x * v2.x + v1.y * v2.y) / (Math.sqrt((v1.x * v1.x + v1.y * v1.y) * (v2.x * v2.x + v2.y * v2.y)) || 1)
     const deg = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI
     if (deg < 45 || deg > 135) return false
   }

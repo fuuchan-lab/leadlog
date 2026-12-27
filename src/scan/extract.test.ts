@@ -236,6 +236,7 @@ test('姓に「部」が入った氏名（「阿部 晃博」）を、部署に�
   assert.equal(f.name, '阿部 晃博')
   assert.equal(f.department, 'エレクトロニクス事業部')
   assert.equal(f.company, 'トルンプ株式会社')
+  assert.equal(f.title, 'アプリケーションエンジニア')
 })
 
 test('部署の後ろに氏名が続く行（「営業部 田中」）は、これまで通り部署の行とする', () => {
