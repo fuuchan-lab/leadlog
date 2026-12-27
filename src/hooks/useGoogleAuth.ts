@@ -166,7 +166,8 @@ export function useGoogleAuth() {
     if (!needsReauth) return
     const onClick = () => {
       document.removeEventListener('click', onClick, true)
-      setNeedsReauth(false)
+      // 「取り直し待ち」は、取り直しが終わるまで解除しない（先に解除すると、トークンがないまま同期が始まって失敗する）。
+      // 成功・ログアウトのどちらでも、connect の中で解除される
       void connect()
     }
     document.addEventListener('click', onClick, true)
