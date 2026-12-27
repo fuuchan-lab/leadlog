@@ -1,6 +1,7 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { describeError } from '../errors.ts'
 import { isDesktop } from '../device.ts'
+import { useBusy } from '../busy.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import type { Quad, RGBAImage } from '../scan/document.ts'
 import type { Extracted } from '../scan/extract.ts'
@@ -49,6 +50,8 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
   const [stage, setStage] = useState<Stage>({ kind: 'idle' })
   /** パソコンのカメラの画面を開いているか */
   const [cameraOpen, setCameraOpen] = useState(false)
+  // 読み取りの途中で、新しい版に切り替わらないようにする
+  useBusy(useId(), stage.kind !== 'idle' || cameraOpen)
   /** 前回の画像を選んだ方法（撮影 / 画像を選ぶ）。「再撮影」で同じ方法を開く */
   const [source, setSource] = useState<'camera' | 'pick'>('camera')
 
