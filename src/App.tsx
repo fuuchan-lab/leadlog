@@ -37,7 +37,7 @@ export default function App() {
     [allLeads, shared.settings.exhibitions],
   )
   const auth = useGoogleAuth()
-  const sync = useSync(auth.account !== null, unsyncedCount, shared.dirty, reload, shared.refresh, lang)
+  const sync = useSync(auth.account !== null && !auth.needsReauth, unsyncedCount, shared.dirty, reload, shared.refresh, lang)
 
   // 認定のアカウントでログインしている時は、広告を出さない。ログインの復元を待つ間に広告を読み込まないよう、
   // 前回ログインしたアカウントで先に判定する（確かめ終わるまでは出さない）
