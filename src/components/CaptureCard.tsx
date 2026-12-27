@@ -3,6 +3,7 @@ import type { Exhibition } from '../exhibitions.ts'
 import { useCardScan, type ScanMessage } from '../hooks/useCardScan.tsx'
 import type { NewLeadExtras } from '../hooks/useLeads.ts'
 import { useI18n } from '../i18n/useI18n.ts'
+import { useBusy } from '../busy.ts'
 import { EMPTY_FIELDS, fillEmpty, hasContent, type Lead, type LeadFields } from '../types.ts'
 import { LeadForm, type FormLists } from './LeadForm.tsx'
 import { StatusMessage } from './StatusMessage.tsx'
@@ -53,6 +54,7 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
 
   /** 入力中（保存していない）の内容があるか */
   const hasDraft = open && (photo !== null || JSON.stringify(fields) !== JSON.stringify(EMPTY_FIELDS))
+  useBusy('capture', hasDraft || saving)
 
   /**
    * 「撮影する」「画像を選ぶ」は、新しいリードの読み取りを始める。

@@ -1,3 +1,4 @@
+import { useBusy } from '../busy.ts'
 import { useMemo, useState } from 'react'
 import { authorLabel } from '../device.ts'
 import { findDuplicates } from '../duplicates.ts'
@@ -102,6 +103,7 @@ export function LeadList({
     exhibitionId: string
     photo?: PhotoReplacement
   } | null>(null)
+  useBusy('list-edit', editing !== null)
   const [popup, setPopup] = useState<Lead | null>(null)
   const [scopeState, setScope] = useState<Scope>('this')
   const [moveTarget, setMoveTarget] = useState('')
