@@ -2,12 +2,22 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// 版番号はビルドした日時（日本時間）。版番号・クレジットの表示と、新しい版への切り替えは public/appver.js
+const appVersion = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 16).replace(/-/g, '.').replace('T', '.').replace(':', '')
+const appver = {
+  name: 'appver',
+  transformIndexHtml: () => [
+    { tag: 'script', attrs: { src: './appver.js', 'data-version': appVersion, 'data-update': 'off', defer: true }, injectTo: 'head' as const },
+  ],
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
   // 文字の読み取りの Worker は、部品（ONNX Runtime）を使う時に読み込むので、分割できる形式にする
   worker: { format: 'es' },
   plugins: [
+    appver,
     react(),
     VitePWA({
       // 新しい版への切り替えは、入力の途中を避けて自分で行う（src/update.ts）

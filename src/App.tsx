@@ -251,6 +251,7 @@ export default function App() {
         />
       )}
       <BottomDock tab={tab} onTab={goTab} noAds={noAds} />
+      <div data-appver />
     </main>
   )
 }
