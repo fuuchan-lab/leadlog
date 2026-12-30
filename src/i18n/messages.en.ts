@@ -55,7 +55,9 @@ export const en: Record<MessageKey, string> = {
   'notice.driveApiOff': 'Cannot connect to Google Drive (the Google Drive API is not enabled in the Google Cloud project of this app). Please contact the administrator.',
   'notice.dismissHint': 'Tap to close',
   'notice.loggedIn': 'Logged in with Google. Leads are saved in the "{folder}" folder in Google Drive and shared with devices on the same account.',
-  'notice.switched': 'Switched account.',
+  'notice.switched': 'Switched account. The previous account’s data was removed from this device (it is still in Google Drive).',
+  'notice.switchCancelled': 'Account switch cancelled. Your data is still on this device. Log in with the previous account to sync anything unsent.',
+  'account.confirmClear': 'Switching accounts removes the previous account’s data ({email}) from this device.\n\nAnything not yet sent to Google Drive ({n} leads, or settings changes / unfinished input) will be lost permanently.\n\nRemove it and switch?',
   'err.detail': 'Details',
 
   'member.title': 'Who is using this device',

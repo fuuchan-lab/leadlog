@@ -207,3 +207,17 @@ export async function deletePhotos(ids: string[]) {
   const tx = db.transaction('photos', 'readwrite')
   await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done])
 }
+
+/** リードと画像をすべて消す（別の Google アカウントに切り替えた時） */
+export async function clearAll() {
+  const db = await getDB()
+  const tx = db.transaction(['leads', 'photos'], 'readwrite')
+  await Promise.all([tx.objectStore('leads').clear(), tx.objectStore('photos').clear(), tx.done])
+}
+
+/** まだドライブに送っていないリード・画像の数 */
+export async function countUnsynced(): Promise<number> {
+  const db = await getDB()
+  const photos = await db.countFromIndex('photos', 'by-pending')
+  return Math.max((await getAllLeads()).filter((l) => !l.synced).length, photos)
+}
