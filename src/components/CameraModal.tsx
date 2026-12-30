@@ -61,13 +61,18 @@ export function CameraModal({ onCapture, onClose, onPickFile }: Props) {
   /** 名刺を横向き（一般的な名刺）・縦向き（縦型の名刺）のどちらで持つか。枠の形をそれに合わせる */
   const [portrait, setPortrait] = useState(false)
 
+  /** カメラを開く処理の番号。許可を待つ間に閉じた・別のカメラに替えた時、後から届いた映像を止めるため */
+  const request = useRef(0)
+
   const stop = () => {
+    request.current++
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
   }
 
   const start = useCallback(async (id: string) => {
     stop()
+    const mine = request.current
     setReady(false)
     setError(null)
     try {
@@ -79,6 +84,10 @@ export function CameraModal({ onCapture, onClose, onPickFile }: Props) {
           height: { ideal: 1080 },
         },
       })
+      if (mine !== request.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = stream
       const track = stream.getVideoTracks()[0]
       if (track) void disableCameraEffects(track)
@@ -93,6 +102,7 @@ export function CameraModal({ onCapture, onClose, onPickFile }: Props) {
       setDevices(all.filter((d) => d.kind === 'videoinput'))
       setDeviceId(stream.getVideoTracks()[0]?.getSettings().deviceId ?? id)
     } catch (e) {
+      if (mine !== request.current) return
       console.error('[camera]', e)
       setError(describeError(e))
     }
@@ -148,7 +158,9 @@ export function CameraModal({ onCapture, onClose, onPickFile }: Props) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
       // スペースキー・Enter でも撮れる（名刺を両手で持っている時のため）
-      if ((e.key === ' ' || e.key === 'Enter') && ready) {
+      // ボタンやカメラの選択にキーボードで移っている時は、そちらの操作を優先する
+      const onControl = e.target instanceof HTMLElement && e.target.closest('button, select') !== null
+      if ((e.key === ' ' || e.key === 'Enter') && ready && !onControl) {
         e.preventDefault()
         capture()
       }

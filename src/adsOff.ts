@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-// 広告を出さない人（作者・関係者）のアカウント。
+// 広告を出さない人（作者・関係者・会社のアカウントなど）。
 // リポジトリは公開なので、メールアドレスそのものは置かず、小文字にした上での SHA-256 のハッシュだけを置く。
 // 足す時: node -e "console.log(require('crypto').createHash('sha256').update('メール').digest('hex'))"
 const HASHES = [
@@ -33,6 +33,18 @@ export function useAdsOff(): boolean {
   )
 }
 
+/** ログインしているアカウントが、広告を出さない認定のアカウントか */
+export async function isAdFreeAccount(email: string | null | undefined): Promise<boolean> {
+  const hash = await emailHash(email)
+  return hash !== null && HASHES.includes(hash)
+}
+
+/** メールアドレスの SHA-256（小文字にし、前後の空白を除いてから）。空なら null */
+export async function emailHash(email: string | null | undefined): Promise<string | null> {
+  const normalized = email?.trim().toLowerCase()
+  return normalized && crypto.subtle ? sha256Hex(normalized) : null
+}
+
 async function sha256Hex(text: string): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -50,7 +62,7 @@ export async function checkAdsAllowlist(driveFetch: (url: string) => Promise<Res
       email = ((await res.json()) as { user?: { emailAddress?: string } }).user?.emailAddress ?? null
     }
     if (!email) return
-    const off = HASHES.includes(await sha256Hex(email.trim().toLowerCase()))
+    const off = await isAdFreeAccount(email)
     if (off === adsOff()) return
     if (off) localStorage.setItem(KEY, '1')
     else localStorage.removeItem(KEY)

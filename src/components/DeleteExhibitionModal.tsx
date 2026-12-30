@@ -20,6 +20,8 @@ interface Props {
   /** 控えを書き出し終わった（ここで展示会を削除する）。folderName は控えのフォルダーの名前 */
   onDeleted: (folderName: string) => void
   onCancel: () => void
+  /** 削除の前の同期で取り込んだリードを、画面にも出す */
+  onSynced: () => Promise<void>
 }
 
 /**
@@ -27,7 +29,7 @@ interface Props {
  * 削除の前に、控え（Excel・名刺画像・データ）を Google ドライブに書き出す。控えを「読み込む」と展示会ごと戻せる。
  * アプリの中では完全には削除しない（データはドライブに残る）。完全に消す時は、Google ドライブで手で消してもらう
  */
-export function DeleteExhibitionModal({ exhibition, leads, settings, loggedIn, onDeleted, onCancel }: Props) {
+export function DeleteExhibitionModal({ exhibition, leads, settings, loggedIn, onDeleted, onCancel, onSynced }: Props) {
   const { t, lang } = useI18n()
   const online = useOnline()
   const [busy, setBusy] = useState(false)
@@ -50,11 +52,17 @@ export function DeleteExhibitionModal({ exhibition, leads, settings, loggedIn, o
       // 先に同期して、ほかの端末が登録したリードも取り込んでから、控えを作る
       // （控えに入らないリードまで、削除で見えなくならないように）
       await syncNow(lang)
+      await onSynced()
       const latest = (await getAllLeads()).filter((l) => !l.deleted && !l.trashedAt && belongsTo(l, exhibition))
       // 書き出しの部品（Excel を作るライブラリ）は大きいので、使う時に読み込む
       const [{ exportToDrive }, { backupPackageName }] = await Promise.all([import('../exportExcel.ts'), import('../excelData.ts')])
       const folder = backupPackageName(exhibition.name, t('exhibitionDelete.folderLabel'), new Date(), getDeviceId())
       const result = await exportToDrive(latest, settings, exhibition, t, lang, folder)
+      // 名刺画像を取り出せず、控えに入らなかった時は、削除してよいか確かめる
+      if (result.missingPhotos > 0 && !confirm(t('exhibitionDelete.missingPhotos', { n: result.missingPhotos }))) {
+        setBusy(false)
+        return
+      }
       onDeleted(result.name)
     } catch (e) {
       console.error('[exhibition-delete]', e)

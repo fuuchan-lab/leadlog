@@ -15,7 +15,14 @@ const CHUNK_SIZE = 30_000
 /** JSON の文字列を、1セルに入る長さに分ける（つなぎ直せば元に戻る） */
 export function chunkText(text: string, size = CHUNK_SIZE): string[] {
   const chunks: string[] = []
-  for (let i = 0; i < text.length; i += size) chunks.push(text.slice(i, i + size))
+  for (let i = 0; i < text.length; ) {
+    let end = Math.min(text.length, i + size)
+    // 「𠮷」のように2つ分の長さを使う文字の途中では分けない（分けると、書き出した時に文字が壊れる）
+    const last = text.charCodeAt(end - 1)
+    if (end < text.length && end - i > 1 && last >= 0xd800 && last <= 0xdbff) end--
+    chunks.push(text.slice(i, end))
+    i = end
+  }
   return chunks.length > 0 ? chunks : ['']
 }
 

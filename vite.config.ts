@@ -5,6 +5,8 @@ import { VitePWA } from 'vite-plugin-pwa'
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
+  // 文字の読み取りの Worker は、部品（ONNX Runtime）を使う時に読み込むので、分割できる形式にする
+  worker: { format: 'es' },
   plugins: [
     react(),
     VitePWA({

@@ -13,6 +13,21 @@ const knownFiles = new Map<string, string>()
 
 export function rememberPhotoFiles(files: { name: string; id: string }[]) {
   for (const f of files) if (f.name.startsWith('card-')) knownFiles.set(f.name, f.id)
+  for (const notify of listeners) notify()
+}
+
+const listeners = new Set<() => void>()
+
+/**
+ * まだ表示できていない画像が、ドライブにあると分かった時に知らせてもらう（電波のない時・ログインの前に開いた一覧で、
+ * 後から画像を出すため）。戻り値を呼ぶと、知らせるのをやめる
+ */
+export function onPhotoAvailable(photoId: string, notify: () => void): () => void {
+  const check = () => {
+    if (knownFiles.has(photoFileName(photoId))) notify()
+  }
+  listeners.add(check)
+  return () => void listeners.delete(check)
 }
 
 /** ドライブから同時に取りに行く画像の数（展示会場の弱い回線と、ドライブの回数の制限のため） */

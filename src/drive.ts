@@ -176,13 +176,17 @@ export function ensureFreshToken(marginMs = 120_000): Promise<void> {
   return getAccessToken(false).then(() => undefined)
 }
 
+let refreshing: Promise<string> | null = null
+
 async function driveFetch(url: string, init: RequestInit = {}, allowRetry = true): Promise<Response> {
   const res = await fetch(url, {
     ...init,
     headers: { ...(init.headers ?? {}), Authorization: `Bearer ${accessToken}` },
   })
   if (res.status === 401 && allowRetry) {
-    await getAccessToken(false)
+    // 同時に何件も失敗しても、取り直しは1回だけにする
+    refreshing ??= getAccessToken(false).finally(() => (refreshing = null))
+    await refreshing
     return driveFetch(url, init, false)
   }
   if (!res.ok) throw new Error(`drive-request-failed-${res.status}${await errorReason(res)}`)

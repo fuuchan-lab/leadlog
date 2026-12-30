@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { describeDevice, getDeviceId } from '../device.ts'
 import { sameName } from '../leadRename.ts'
 import { describeError, isPopupBlocked } from '../errors.ts'
@@ -8,7 +8,7 @@ import type { Lang } from '../i18n/context.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import { BusyNotice } from './BusyNotice.tsx'
 import { ImportDataMissingError, importFromDriveFolder, importFromZip, type ImportResult } from '../importPackage.ts'
-import { isOcrReady, prepareOcr } from '../scan/ocr.ts'
+import { isOcrReady, isOcrStored, prepareOcr } from '../scan/ocr.ts'
 import { belongsTo } from '../exhibitions.ts'
 import { applyTheme, loadTheme, saveTheme, type ThemePreference } from '../theme.ts'
 import type { Lead } from '../types.ts'
@@ -59,6 +59,10 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
   const [exp, setExp] = useState<ExportState>({ status: 'idle' })
   const [scope, setScope] = useState<'all' | 'exhibition'>('exhibition')
   const [ocr, setOcr] = useState<OcrState>({ status: isOcrReady() ? 'ready' : 'idle' })
+  // 前に開いた時に準備が済んでいれば、もう一度ダウンロードさせない
+  useEffect(() => {
+    void isOcrStored().then((stored) => stored && setOcr((cur) => (cur.status === 'idle' ? { status: 'ready' } : cur)), () => {})
+  }, [])
   const [imp, setImp] = useState<ImportState>({ status: 'idle' })
   const [pickedFolder, setPickedFolder] = useState('')
   const zipInputRef = useRef<HTMLInputElement>(null)
@@ -134,7 +138,7 @@ export function SettingsPage({ shared, member, onMember, leads, loggedIn, onExhi
         <span className="muted small">{t('help.subtitle')}</span>
       </a>
 
-      <ExhibitionCard shared={shared} leads={leads} loggedIn={loggedIn} onOpened={onExhibitionOpened} />
+      <ExhibitionCard shared={shared} leads={leads} loggedIn={loggedIn} onOpened={onExhibitionOpened} onSynced={onImported} />
 
       <section className="card">
         <div className="row">

@@ -91,7 +91,13 @@ let cachedMember: string | null = null
 /** 登録者名が変わっていたら、登録ファイルの名前も直す（同じ内容なら書かない） */
 async function refreshEntry(fileId: string, folderId: string, me: Author) {
   if (cachedMember === me.member) return
-  const current = JSON.parse(await downloadText(fileId)) as Partial<DeviceEntry>
+  const text = await downloadText(fileId)
+  let current: Partial<DeviceEntry> = {}
+  try {
+    current = (JSON.parse(text) as Partial<DeviceEntry> | null) ?? {}
+  } catch {
+    // 壊れた登録ファイルは、書き直して直す（ここで止めると、この端末がずっと同期できなくなる）
+  }
   if (current.member !== me.member || current.device !== me.device) {
     const entry: DeviceEntry = { ...me, registeredAt: current.registeredAt ?? Date.now() }
     await uploadFile({

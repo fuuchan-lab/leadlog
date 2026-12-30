@@ -7,15 +7,10 @@
  */
 import type { Worker } from 'tesseract.js'
 import { rotate90, type RGBAImage } from './document.ts'
-import type { Found } from './paddle.ts'
+import { findCardRotation, preparePaddle, readCard, type FoundText, type OcrProgress } from './paddleClient.ts'
 import { chooseName, extractWithNames, mergeMissing, type Extracted, type OcrLine } from './extract.ts'
 
-export interface OcrProgress {
-  /** 'loading' はデータの準備中、'recognizing' は読み取り中 */
-  phase: 'loading' | 'recognizing'
-  /** 0〜1 */
-  progress: number
-}
+export type { OcrProgress } from './paddleClient.ts'
 
 type Listener = (p: OcrProgress) => void
 
@@ -48,17 +43,20 @@ function getWorker(): Promise<Worker> {
   return workerPromise
 }
 
-const paddle = () => import('./paddleOcr.ts')
-/** PaddleOCR の準備ができているか（paddleOcr.ts を読み込んだ後に分かる） */
+/** PaddleOCR の準備ができているか */
 let paddleReady = false
 
 export const isOcrReady = () => ready || paddleReady
 
+/** 読み取りの部品が、前に開いた時にダウンロードされて、端末に保存されているか */
+export async function isOcrStored(): Promise<boolean> {
+  return isOcrReady() || (await import('./paddleOcr.ts')).isPaddleStored()
+}
+
 /** 読み取り用のデータを先にダウンロードしておく。PaddleOCR を用意できない時は、tesseract.js を用意する */
 export async function prepareOcr(onProgress?: Listener): Promise<void> {
   try {
-    const { loadPaddle } = await paddle()
-    await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
+    await preparePaddle(onProgress)
     paddleReady = true
     return
   } catch (e) {
@@ -132,12 +130,11 @@ export interface CardImages {
 }
 
 /** 向きを調べた時に探した、文字の場所と読んだ結果（同じ画像を読む時に使い回す） */
-const foundIn = new WeakMap<RGBAImage, Found>()
+const foundIn = new WeakMap<RGBAImage, FoundText>()
 
 /** 読み取りの準備を先に始めておく（名刺の範囲を合わせている間に済ませて、待ち時間を減らす）。失敗しても何もしない */
 export function warmOcr(): void {
-  void paddle()
-    .then(({ loadPaddle }) => loadPaddle())
+  void preparePaddle()
     .then(() => {
       paddleReady = true
     })
@@ -150,11 +147,9 @@ export function warmOcr(): void {
  */
 export async function orientCard(images: CardImages, onProgress?: Listener): Promise<CardImages> {
   try {
-    const { loadPaddle } = await paddle()
-    const engine = await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
+    const { times, found } = await findCardRotation(images.color, onProgress)
     paddleReady = true
-    const { findRotation } = await import('./paddle.ts')
-    const { times, image, found } = await findRotation(engine, images.color)
+    const image = times === 0 ? images.color : rotate90(images.color, times)
     foundIn.set(image, found)
     if (times === 0) return images
     let gray: RGBAImage | null = null
@@ -171,21 +166,16 @@ export async function orientCard(images: CardImages, onProgress?: Listener): Pro
  * 白黒の画像は、文字の場所を探し直さず、カラーで見つけた場所を読む
  */
 async function recognizeWithPaddle(images: CardImages, onProgress?: Listener): Promise<{ text: string; fields: Extracted }> {
-  const { loadPaddle } = await paddle()
-  const engine = await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
+  const { lines, boxes: found } = await readCard(images.color, foundIn.get(images.color), onProgress)
   paddleReady = true
-  const { detect, readLines } = await import('./paddle.ts')
-  const recognizing = (progress: number) => onProgress?.({ phase: 'recognizing', progress })
-  const found = foundIn.get(images.color) ?? { boxes: await detect(engine, images.color), read: new Map() }
-  const lines = await readLines(engine, images.color, recognizing, found)
   const base = extractWithNames(lines)
   let fields = base.fields
   if (!fields.name) {
     const gray = images.gray()
     const kx = gray.width / images.color.width
     const ky = gray.height / images.color.height
-    const boxes = found.boxes.map((b) => ({ x0: b.x0 * kx, y0: b.y0 * ky, x1: b.x1 * kx, y1: b.y1 * ky }))
-    const next = extractWithNames(await readLines(engine, gray, recognizing, { boxes, read: new Map() }))
+    const boxes = found.map((b) => ({ x0: b.x0 * kx, y0: b.y0 * ky, x1: b.x1 * kx, y1: b.y1 * ky }))
+    const next = extractWithNames((await readCard(gray, { boxes }, onProgress)).lines)
     fields = mergeMissing(fields, next.fields)
     fields.name = chooseName([base.names, next.names])
   }

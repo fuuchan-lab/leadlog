@@ -55,7 +55,15 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
   /** 前回の画像を選んだ方法（撮影 / 画像を選ぶ）。「再撮影」で同じ方法を開く */
   const [source, setSource] = useState<'camera' | 'pick'>('camera')
 
+  /** 撮り直しの途中か。前の読み取り結果は、新しい写真の範囲が決まってから消す（途中でやめたら、そのまま残る） */
+  const retaking = useRef(false)
+
   const start = (from: 'camera' | 'pick') => {
+    retaking.current = false
+    open(from)
+  }
+
+  const open = (from: 'camera' | 'pick') => {
     setSource(from)
     // パソコンでは、ファイル選択の capture 指定でカメラが起動しないので、アプリの中のカメラ（インカメラ）で撮る
     if (from === 'camera' && isDesktop()) {
@@ -67,10 +75,10 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
 
   /** 撮り直す。写真がぶれた・読み取りがうまくいかなかった時のため。前回と同じ方法で開く */
   const retake = () => {
-    onRetake?.()
+    retaking.current = true
     onMessage(null)
     setStage({ kind: 'idle' })
-    start(source)
+    open(source)
   }
 
   /**
@@ -98,6 +106,10 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
 
   const apply = async (image: RGBAImage, quad: Quad, rotation: number) => {
     setStage({ kind: 'processing' })
+    if (retaking.current) {
+      retaking.current = false
+      onRetake?.()
+    }
     // 補正の計算で画面が固まる前に、「補正しています」を表示させる
     await new Promise((r) => setTimeout(r, 30))
     // AI が使える時（API キーがあり、ネットにつながっている）は AI で読み取る
@@ -145,7 +157,13 @@ export function useCardScan({ onPhoto, onOcr, onMessage, onRetake, aiKey, doneTe
     }
     setStage({ kind: 'ocr', progress: { phase: 'loading', progress: 0 } })
     try {
-      const [{ recognizeCard }, { toCanvas }] = await Promise.all([ocr(), scanImage()])
+      const [{ orientCard, recognizeCard }, { canvasToJpeg, toCanvas }] = await Promise.all([ocr(), scanImage()])
+      // AI で読むつもりで向きを調べていなかったので、ここで直す
+      if (fellBack !== null && rotation === 0) {
+        const turned = await orientCard(images, (progress) => progress.phase === 'loading' && setStage({ kind: 'ocr', progress }))
+        if (turned.color !== images.color) onPhoto(await canvasToJpeg(toCanvas(turned.color)))
+        images = turned
+      }
       const result = await recognizeCard(images, toCanvas, (progress) => setStage({ kind: 'ocr', progress }))
       onOcr(result.text, result.fields)
       onMessage({ kind: 'ok', text: fellBack ? `${fellBack} ${done}` : done })

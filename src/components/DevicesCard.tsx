@@ -52,9 +52,11 @@ export function DevicesCard({ loggedIn }: { loggedIn: boolean }) {
                         if (!confirm(t('devices.confirmRemove', { name }))) return
                         try {
                           await unregisterDevice(d.fileId)
-                        } finally {
-                          void load()
+                        } catch (e) {
+                          console.error('[device-remove]', e)
+                          alert(t('devices.removeFailed'))
                         }
+                        void load()
                       }}
                     >
                       {t('devices.remove')}

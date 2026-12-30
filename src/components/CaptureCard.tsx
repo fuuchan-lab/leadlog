@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
+import { describeError } from '../errors.ts'
 import type { Exhibition } from '../exhibitions.ts'
 import { useCardScan, type ScanMessage } from '../hooks/useCardScan.tsx'
 import type { NewLeadExtras } from '../hooks/useLeads.ts'
@@ -22,14 +23,14 @@ interface Props {
   aiKey: string
 }
 
+/** 名刺から読み取る項目を、空にしたもの */
+const EMPTY_CARD_FIELDS = { name: '', company: '', department: '', title: '', prefecture: '', city: '', phone: '', email: '' }
+
 /**
  * 名刺・バッジの読み取りと、新しいリードの入力。
  * 撮影 → 四隅を合わせる → 書類のように補正 → 文字を読み取って入力欄を埋める → 確認して保存
  */
-/** 名刺から読み取る項目を、空にしたもの */
-const EMPTY_CARD_FIELDS = { name: '', company: '', department: '', title: '', prefecture: '', city: '', phone: '', email: '' }
-
-export function CaptureCard({ lists, member, leads, exhibition, memberReady, onSave, aiKey }: Props) {
+export const CaptureCard = memo(function CaptureCard({ lists, member, leads, exhibition, memberReady, onSave, aiKey }: Props) {
   const { t } = useI18n()
   const [fields, setFields] = useState<LeadFields>(EMPTY_FIELDS)
   const [open, setOpen] = useState(false)
@@ -111,6 +112,9 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
       })
       setMessage({ kind: 'ok', text: t('form.saved', { name: lead.name || lead.company || lead.email || lead.phone }) })
       reset()
+    } catch (e) {
+      console.error('[capture-save]', e)
+      setMessage({ kind: 'error', text: t('form.saveFailed'), detail: describeError(e) })
     } finally {
       setSaving(false)
     }
@@ -159,7 +163,7 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
           )}
           <LeadForm value={fields} onChange={setFields} lists={lists} member={member} leads={leads} />
           <div className="row">
-            <button className="link" onClick={reset}>
+            <button className="link" disabled={busy || saving} onClick={reset}>
               {t('form.clear')}
             </button>
             <button className="primary" disabled={saving || busy} onClick={() => void save()}>
@@ -172,4 +176,4 @@ export function CaptureCard({ lists, member, leads, exhibition, memberReady, onS
       {scan.elements}
     </section>
   )
-}
+})

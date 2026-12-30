@@ -17,9 +17,12 @@ CapLog・頭痛ログと同じ構成です（React + TypeScript + Vite、Google 
   キーの形で使う AI を見分ける（`src/aiKey.ts`）：Gemini（`AIza…`・`gemini-3.8-flash`・無料枠あり）、OpenAI（`sk-…`・`gpt-6.1-terra`）、Claude（`sk-ant-…`・`claude-opus-5-5`）。
   ChatGPT Plus などの月額プランは外部のアプリから使えないため、各社の API キーを使う。
   Gemini の無料枠では送った画像が Google の製品改善に使われるため、設定画面で注意を出し、業務では有料枠を案内する。
-  送るのは補正した名刺1枚の画像だけで、端末から各社の API へ直接送る。キーは全員共通の設定（`settings.json`）で全端末に配る。
+  送るのは補正した名刺1枚の画像だけで、端末から各社の API へ直接送る。キーは全員共通の設定（`settings-<端末ID>.json`）で全端末に配る。別の Google アカウントに切り替えた時は、前のアカウントのキーを渡さない。
   オフライン・キーの誤り・AI で読めない時は、端末の中の OCR に自動で切り替える。AI の設定がある間は広告を出さない（広告のスクリプトからキーや読み取り結果に触れられないように）。
 - **端末の中の OCR**：PaddleOCR（PP-OCRv5 mobile・ONNX Runtime Web）で、端末の中だけで読む（画像は外部に送らない。`src/scan/paddle.ts`・`paddleOcr.ts`）。
+  計算は画面とは別のスレッド（Worker。`ocr.worker.ts`・`paddleClient.ts`）で行い、読み取り中も画面が固まらない。
+  文字の場所を探す計算は、WebGPU が使えてメモリが 4GB 以上の端末では GPU も試す（`paddleGpu.ts`）。最初の1枚の後に CPU と比べ、
+  結果が同じで 1.5 倍以上速い時だけ使い、失敗したら CPU に戻す。
   筆文字・明朝体・字の間を空けた氏名にも強い。モデル（`public/ocr/`・約21MB）と wasm はこのサイトから配り、初回に端末へ保存する。
   カラーの画像を読み、氏名か会社名が見つからない時だけ白黒の画像でも読んで補う。
   PaddleOCR を動かせない端末では tesseract.js（日本語+英語）で読む：縮めた画像でももう一度読み、読み方を変えても同じに読めた候補を氏名にする。
@@ -41,8 +44,16 @@ CapLog・頭痛ログと同じ構成です（React + TypeScript + Vite、Google 
 | `leads-<端末ID>.json` | その端末が最後に更新したリード |
 | `card-<画像ID>.jpg` | 補正した名刺・バッジの画像 |
 | `device-<端末ID>.json` | 端末の登録（最大20台） |
-| `settings.json` | 全員共通の設定 |
+| `settings-<端末ID>.json` | 全員共通の設定（端末ごとに書き、読む時に合わせる。以前の `settings.json` も読む） |
 | `LeadLog_*.xlsx` | Excel に書き出したもの |
+
+## Google ドライブとサーバーの使い分け
+
+| 置き場所 | 置くもの |
+| --- | --- |
+| Google ドライブ | リード・名刺画像・共通の設定・Excel（利用者のデータはすべてここ。サイトのサーバーには送らない） |
+| サイト（GitHub Pages） | アプリの画面と、読み取り用のモデル・wasm（全員同じもの。端末に保存して、次からは取りに行かない） |
+| 端末（IndexedDB・Cache Storage） | リード・画像の控えと未送信の分、読み取りの部品（電波がなくても使うため） |
 
 ## 開発
 

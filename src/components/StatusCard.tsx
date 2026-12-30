@@ -41,11 +41,14 @@ export function StatusCard({ leads, exhibition, importance, onOpenSettings }: Pr
 
 function Dashboard({ leads, ex, importance }: { leads: Lead[]; ex: Exhibition; importance: Category[] }) {
   const { t, lang } = useI18n()
-  // 他の端末の登録が同期で増えた時も、表示を作り直す。1分ごとに「今日」を判定し直す必要はない（再描画のたびに計算する）
-  const d = useMemo(() => buildDashboard(leads, ex), [leads, ex])
+  // 他の端末の登録が同期で増えた時も、日付が変わった時も、集計し直す
+  const today = new Date().toDateString()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const d = useMemo(() => buildDashboard(leads, ex), [leads, ex, today])
   const days = exhibitionDays(ex)
   const fmt = (ts: number) => new Date(ts).toLocaleDateString(LOCALES[lang], { month: 'numeric', day: 'numeric', weekday: 'short' })
-  const unrated = d.byImportance.get('') ?? 0
+  // 重要度を選んでいないものと、削除した重要度のもの
+  const unrated = d.total - importance.reduce((n, c) => n + (d.byImportance.get(c.id) ?? 0), 0)
 
   return (
     <section className="card">
@@ -116,7 +119,7 @@ function Dashboard({ leads, ex, importance }: { leads: Lead[]; ex: Exhibition; i
               {d.byMember.map((m) => (
                 <li key={m.key} title={m.deviceIds.map((id) => `#${id}`).join(' / ')}>
                   👤 {m.member || `#${m.deviceIds[0].slice(0, 4)}`}
-                  {m.deviceIds.length > 1 && <span className="muted small"> ({m.deviceIds.length}台)</span>}{' '}
+                  {m.deviceIds.length > 1 && <span className="muted small"> ({t('dash.devices', { n: m.deviceIds.length })})</span>}{' '}
                   <strong>{m.count}</strong>
                 </li>
               ))}

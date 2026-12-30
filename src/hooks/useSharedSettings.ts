@@ -39,6 +39,9 @@ function saveCurrentId(id: string) {
   }
 }
 
+/** 変えた時の更新時刻。端末の時計が遅れていても、前の版より必ず新しくする（同期で元に戻らないように） */
+const laterThan = (previous = 0) => Math.max(Date.now(), previous + 1)
+
 /** 展示会で編集できる項目 */
 export type ExhibitionFields = Pick<Exhibition, 'name' | 'location' | 'startDate' | 'endDate' | 'startHour' | 'endHour' | 'logoId'>
 
@@ -64,6 +67,9 @@ export function useSharedSettings() {
     [lang],
   )
 
+  /** 変更の土台にする設定。同期で保存されたばかりで、まだ画面に出ていない分も含める */
+  const latest = useCallback(() => mergeSettings(loadSettings(lang), settings), [lang, settings])
+
   /** 同期で保存内容が変わった後に、画面の表示を保存内容に合わせ直す */
   const refresh = useCallback(() => {
     // 変わっていなければ前のまま（同期のたびに、全部の画面を作り直さないように）
@@ -87,21 +93,24 @@ export function useSharedSettings() {
   /** 新しい展示会を作って開く */
   const createExhibition = useCallback(
     (fields: ExhibitionFields) => {
+      const settings = latest()
       const ex: Exhibition = { ...newExhibition(crypto.randomUUID()), ...fields }
       persist({ ...settings, exhibitions: [...settings.exhibitions, ex] })
       openExhibition(ex.id)
       return ex
     },
-    [settings, persist, openExhibition],
+    [latest, persist, openExhibition],
   )
 
   const updateExhibition = useCallback(
-    (id: string, fields: Partial<ExhibitionFields> & { deleted?: boolean; archived?: boolean }) =>
+    (id: string, fields: Partial<ExhibitionFields> & { deleted?: boolean; archived?: boolean }) => {
+      const settings = latest()
       persist({
         ...settings,
-        exhibitions: settings.exhibitions.map((e) => (e.id === id ? { ...e, ...fields, updatedAt: Date.now() } : e)),
-      }),
-    [settings, persist],
+        exhibitions: settings.exhibitions.map((e) => (e.id === id ? { ...e, ...fields, updatedAt: laterThan(e.updatedAt) } : e)),
+      })
+    },
+    [latest, persist],
   )
 
   /** 展示会を削除する。控えをドライブに書き出した後に呼ぶ（この展示会のリードも表示しなくなる） */
@@ -112,28 +121,29 @@ export function useSharedSettings() {
    */
   const restoreExhibition = useCallback(
     (ex: Exhibition) => {
-      const now = Date.now()
+      const settings = latest()
       const found = settings.exhibitions.find((e) => e.id === ex.id)
       if (found && !found.deleted) return
-      const restored: Exhibition = { ...(found ?? ex), deleted: undefined, archived: undefined, updatedAt: now }
+      const restored: Exhibition = { ...(found ?? ex), deleted: undefined, archived: undefined, updatedAt: laterThan(found?.updatedAt) }
       persist({
         ...settings,
         exhibitions: found ? settings.exhibitions.map((e) => (e.id === ex.id ? restored : e)) : [...settings.exhibitions, restored],
       })
     },
-    [settings, persist],
+    [latest, persist],
   )
 
   /** 重要度・顧客の種類のリストを変える。失敗（空欄・重複）なら理由を返す */
   const changeList = useCallback(
     (kind: CategoryKind, op: (list: SharedSettings[CategoryKind]) => CategoryResult | SharedSettings[CategoryKind]) => {
+      const settings = latest()
       const result = op(settings[kind])
       const list = Array.isArray(result) ? result : result.ok ? result.list : null
       if (!list) return (result as { reason: 'empty' | 'duplicate' }).reason
-      if (list !== settings[kind]) persist({ ...settings, [kind]: list, [`${kind}UpdatedAt`]: Date.now() })
+      if (list !== settings[kind]) persist({ ...settings, [kind]: list, [`${kind}UpdatedAt`]: laterThan(settings[`${kind}UpdatedAt`]) })
       return null
     },
-    [settings, persist],
+    [latest, persist],
   )
 
   const categories = useMemo(
@@ -145,18 +155,22 @@ export function useSharedSettings() {
       move: (kind: CategoryKind, id: string, direction: -1 | 1) => changeList(kind, (l) => moveCategory(l, id, direction)),
       /** 登録者の名前を変える。新しい名前がすでに一覧にあれば、その項目に統合する（一覧には1つだけ残る） */
       renameMember: (id: string, label: string, color: string) => {
+        const settings = latest()
         const result = renameOrMergeCategory(settings.members, id, label, color)
-        if (result.ok) persist({ ...settings, members: result.list, membersUpdatedAt: Date.now() })
+        if (result.ok) persist({ ...settings, members: result.list, membersUpdatedAt: laterThan(settings.membersUpdatedAt) })
         return result
       },
     }),
-    [changeList, settings, persist],
+    [changeList, latest, persist],
   )
 
   /** AI で読み取るための API キーを変える（空にすると AI を使わない） */
   const setAiKey = useCallback(
-    (key: string) => persist({ ...settings, aiKey: key.trim(), aiKeyUpdatedAt: Date.now() }),
-    [settings, persist],
+    (key: string) => {
+      const settings = latest()
+      persist({ ...settings, aiKey: key.trim(), aiKeyUpdatedAt: laterThan(settings.aiKeyUpdatedAt) })
+    },
+    [latest, persist],
   )
 
   const importance = useMemo(() => visibleCategories(settings.importance), [settings.importance])

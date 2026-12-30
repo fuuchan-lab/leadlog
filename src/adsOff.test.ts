@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emailHash, isAdFreeAccount } from './adsense.ts'
+import { emailHash, isAdFreeAccount } from './adsOff.ts'
 
 // 認定のアドレスは公開のリポジトリに書かないので、ここでは照らし合わせの仕組みだけを確かめる
 test('メールアドレスは、大文字・前後の空白を区別せずに照らし合わせる', async () => {

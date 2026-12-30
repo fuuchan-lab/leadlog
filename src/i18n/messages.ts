@@ -7,6 +7,12 @@ export const ja = {
   'common.save': '保存',
   'common.edit': '編集',
   'common.delete': '削除',
+  'exhibition.confirmDiscard': '保存していない変更を破棄して、選んだ展示会を開きますか？',
+  'exhibitionDelete.missingPhotos': '名刺画像 {n} 枚を取り出せず、控えに入っていません（画像はドライブの LeadLog フォルダーに残っています）。このまま削除しますか？',
+  'list.confirmDiscardEdit': '編集中のリードの変更が保存されていません。破棄して、別のリードを編集しますか？',
+  'form.saveFailed': '保存できませんでした。もう一度お試しください。',
+  'dash.devices': '{n}台',
+  'devices.removeFailed': '端末を解除できませんでした。通信状況を確認してください。',
   'common.add': '追加',
 
   // ヘッダー・アカウント

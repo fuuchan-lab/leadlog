@@ -2,8 +2,6 @@
 import { belongsTo, exhibitionDays, periodOf, type Exhibition } from './exhibitions.ts'
 import type { Lead } from './types.ts'
 
-const DAY = 24 * 60 * 60_000
-
 export interface HourRow {
   /** 時間帯の始まり（例: 10 は 10:00〜10:59） */
   hour: number
@@ -52,10 +50,12 @@ export function buildDashboard(leads: Lead[], ex: Exhibition, now = Date.now()):
   let total = 0
   let outside = 0
 
+  const lastDay = new Date(days[days.length - 1])
+  const lastDayEnd = new Date(lastDay.getFullYear(), lastDay.getMonth(), lastDay.getDate() + 1).getTime()
   const dayIndexOf = (ts: number) => {
     for (let d = 0; d < days.length; d++) {
       // 夏時間などで1日が24時間でない場合も考え、翌日の0時で区切る
-      const next = d + 1 < days.length ? days[d + 1] : days[d] + DAY
+      const next = d + 1 < days.length ? days[d + 1] : lastDayEnd
       if (ts >= days[d] && ts < next) return d
     }
     return -1

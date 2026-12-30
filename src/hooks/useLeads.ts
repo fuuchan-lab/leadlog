@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { deletePhoto, deletePhotos, getAllLeads, putLead, putLeads, putPhoto } from '../db.ts'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { deletePhoto, deletePhotos, getAllLeads, modifyLeads, putLead, putLeads, putPhoto } from '../db.ts'
 import { currentAuthor } from '../device.ts'
 import { renameMemberInLead } from '../leadRename.ts'
 import type { Lead, LeadFields } from '../types.ts'
@@ -32,8 +32,17 @@ export function useLeads() {
   /** 削除済みを含む全部 */
   const [all, setAll] = useState<Lead[]>([])
 
+  /** この端末で保存した回数。読み直している間に保存されたら、読み直した内容は古いので、もう一度読む */
+  const localChanges = useRef(0)
+
   const reload = useCallback(async () => {
-    setAll(await getAllLeads())
+    for (;;) {
+      const before = localChanges.current
+      const next = await getAllLeads()
+      if (before !== localChanges.current) continue
+      setAll(next)
+      return
+    }
   }, [])
 
   useEffect(() => {
@@ -47,8 +56,9 @@ export function useLeads() {
    * 新しいリード（一覧に無いもの）は先頭に入れる（一覧は登録の新しい順）
    */
   const applyLocal = useCallback((changed: Lead[]) => {
-    const byId = new Map(changed.map((l) => [l.id, l]))
+    localChanges.current++
     setAll((prev) => {
+      const byId = new Map(changed.map((l) => [l.id, l]))
       const next = prev.map((l) => {
         const c = byId.get(l.id)
         if (c) byId.delete(l.id)
@@ -110,33 +120,30 @@ export function useLeads() {
         // 画像は新しい ID で保存する（同期で新しい画像として上がり、他の端末も新しい画像を取りにいく）
         const photoId = crypto.randomUUID()
         await putPhoto({ id: photoId, blob: photo.blob, synced: false })
-        // 前の画像は、この端末からは消す。ドライブの画像は、まだ同期していない端末が表示に使うので残す
-        if (lead.photoId) await deletePhoto(lead.photoId)
         photoPatch = { photoId, ocrText: photo.ocrText }
       }
-      const next: Lead = {
-        ...lead,
-        ...trimFields(fields),
+      const edited = changedFields(lead, trimFields(fields))
+      const saved = await modifyLeads([lead], (l) => ({
+        ...l,
+        ...edited,
         ...(target ? { exhibitionId: target.id, exhibition: target.name } : {}),
         ...photoPatch,
-        updatedAt: Date.now(),
+        updatedAt: laterThan(l),
         updatedBy: currentAuthor(),
         synced: false,
-      }
-      await putLead(next)
-      applyLocal([next])
+      }))
+      applyLocal(saved)
+      // 前の画像は、この端末からは消す（新しい画像を保存し終えてから）。ドライブの画像は、まだ同期していない端末が表示に使うので残す
+      if (photo && lead.photoId) await deletePhoto(lead.photoId)
     },
     [applyLocal],
   )
 
   /** 複数のリードの項目をまとめて変える（同期で他の端末にも伝わる） */
   const patchMany = useCallback(
-    async (list: Lead[], patch: (l: Lead) => Lead) => {
-      const now = Date.now()
+    async (list: Lead[], patch: (l: Lead) => Lead, stamp: (l: Lead) => number = laterThan) => {
       const author = currentAuthor()
-      const changed = list.map((l) => ({ ...patch(l), updatedAt: now, updatedBy: author, synced: false }))
-      await putLeads(changed)
-      applyLocal(changed)
+      applyLocal(await modifyLeads(list, (l) => ({ ...patch(l), updatedAt: stamp(l), updatedBy: author, synced: false })))
     },
     [applyLocal],
   )
@@ -192,14 +199,37 @@ export function useLeads() {
     [applyLocal],
   )
 
-  // ごみ箱に入れてから一定の日数がたったリードは、完全に削除する
+  // ごみ箱に入れてから一定の日数がたったリードは、完全に削除する。
+  // しばらく開いていなかった端末では、ほかの端末で「元に戻す」をしたことをまだ知らないかもしれない。
+  // 更新時刻を「ごみ箱に入れた直後」にしておき、ほかの端末で後から戻した・直した内容の方が勝つようにする
   useEffect(() => {
-    const expired = trash.filter((l) => Date.now() - (l.trashedAt ?? 0) > TRASH_DAYS * 86_400_000)
+    const isExpired = (l: Lead) => l.trashedAt !== undefined && !l.deleted && Date.now() - l.trashedAt > TRASH_DAYS * 86_400_000
+    const expired = trash.filter(isExpired)
+    if (expired.length === 0) return
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (expired.length > 0) void purge(expired)
-  }, [trash, purge])
+    void patchMany(
+      expired,
+      (l) => (isExpired(l) ? { ...l, deleted: true } : l),
+      (l) => (isExpired(l) ? l.updatedAt + 1 : l.updatedAt),
+    )
+      .then(() => deletePhotos(expired.flatMap((l) => (l.photoId ? [l.photoId] : []))))
+      .catch((e: unknown) => console.error('[trash-expire]', e))
+  }, [trash, patchMany])
 
   return { leads, trash, unsyncedCount, reload, add, update, moveToTrash, restore, purge, moveTo, renameMember }
+}
+
+/**
+ * 直した時の更新時刻。端末の時計が遅れていても、直す前の版より必ず新しくする
+ * （そうしないと、時計の進んだ端末で保存したリードへの編集が、同期で元に戻ってしまう）
+ */
+const laterThan = (l: Lead) => Math.max(Date.now(), l.updatedAt + 1)
+
+/** 編集で実際に変えた項目だけを取り出す（変えていない項目は、ほかの端末の新しい内容を残す） */
+function changedFields(before: Lead, after: LeadFields): Partial<LeadFields> {
+  return Object.fromEntries(
+    Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof LeadFields])),
+  )
 }
 
 function trimFields(f: LeadFields): LeadFields {
