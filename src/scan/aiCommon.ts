@@ -52,17 +52,23 @@ export async function postJson(
 ): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
     let res: Response
+    // AbortSignal.timeout は iOS 15 に無いので、自分で中止する
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(new Error('timeout')), body === undefined ? 20_000 : TIMEOUT_MS)
+    let data: unknown
     try {
       res = await fetch(url, {
         method: body === undefined ? 'GET' : 'POST',
         headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(body === undefined ? 20_000 : TIMEOUT_MS),
+        signal: abort.signal,
       })
+      data = await res.json().catch(() => null)
     } catch (e) {
       throw new AiReadError('failed', e instanceof Error ? e.message : String(e))
+    } finally {
+      clearTimeout(timer)
     }
-    const data: unknown = await res.json().catch(() => null)
     if (res.ok) return data
     if (isAuthError(res.status, data)) throw new AiReadError('auth', errorMessage(data, res.status))
     if (attempt === 0 && body !== undefined && (res.status === 429 || res.status >= 500)) {

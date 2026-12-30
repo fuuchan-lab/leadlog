@@ -11,8 +11,9 @@
  *
  * 他の端末の画像は、一覧で表示する時に必要な分だけ取りに行く（展示会場の回線に負担をかけないため）。
  */
-import { deletePhotos, getAllLeads, getUnsyncedPhotos, markLeadsSynced, markPhotoSynced, mergeRemoteLeads } from './db.ts'
+import { deletePhotos, getAllLeads, getPhotoInfo, getUnsyncedPhotos, markLeadsSynced, markPhotoSynced, mergeRemoteLeads } from './db.ts'
 import { currentAuthor, getDeviceId } from './device.ts'
+import { mapLimit } from './mapLimit.ts'
 import { rememberPhotoFiles } from './photos.ts'
 import { ensureRegistered } from './devices.ts'
 import { downloadText, ensureFolder, listFolderFiles, uploadFile, type DriveFile } from './drive.ts'
@@ -121,18 +122,24 @@ async function syncSettings(files: DriveFile[], folderId: string, index: Record<
   return changedLocal
 }
 
-/** items を、同時に limit 個までの並行で処理する（結果は items と同じ順） */
-async function mapLimit<T, R>(items: T[], limit: number, job: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let next = 0
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++
-      results[i] = await job(items[i])
+const FOLDER_KEY = 'leadlog-sync-folder'
+
+/**
+ * 前回と違うフォルダー（別の Google アカウント）と同期する時は、前のアカウントで共有していた AI の API キーを、
+ * 新しいアカウントに書き出さないように消す（キーは課金につながるため。新しいアカウントに設定があれば、それを取り込む）
+ */
+function dropAiKeyOnFolderChange(folderId: string, lang: 'ja' | 'en') {
+  try {
+    const last = localStorage.getItem(FOLDER_KEY)
+    if (last === folderId) return
+    if (last !== null) {
+      const settings = loadSettings(lang)
+      if (settings.aiKey !== '') saveSettings({ ...settings, aiKey: '', aiKeyUpdatedAt: 0 })
     }
+    localStorage.setItem(FOLDER_KEY, folderId)
+  } catch {
+    // localStorage を使えない時は、設定も保存されていない
   }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
 }
 
 async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
@@ -141,6 +148,7 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   rememberPhotoFiles(files)
   const index = loadIndex()
   const deviceId = getDeviceId()
+  dropAiKeyOnFolderChange(folderId, lang)
   // 共有アカウントで使える端末の数（最大 MAX_DEVICES 台）を超える場合は、ここで止める（DeviceLimitError）
   await ensureRegistered(files, folderId, currentAuthor())
   let changedLocal = await syncSettings(files, folderId, index, lang)
@@ -177,8 +185,10 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
     }
     // ファイルごとに、変わったリードをまとめて1回で保存する（初めての端末では全員分になるため）。
     // 保存する直前に端末の最新の内容と比べ直すので、同期の途中でこの端末で編集したリードは上書きしない
-    const changed = await mergeRemoteLeads(remotes, mergeLead)
+    const { saved: changed, replacedPhotos } = await mergeRemoteLeads(remotes, mergeLead)
     await deletePhotos(changed.flatMap((l) => (l.deleted && l.photoId ? [l.photoId] : [])))
+    // ほかの端末で撮り直された、前の画像も消す（この端末にしか無い、まだ上げていない画像は残す）
+    for (const id of replacedPhotos) if ((await getPhotoInfo(id))?.synced) await deletePhotos([id])
     if (changed.length > 0) changedLocal = true
     // 保存し終えてから「取り込み済み」にする（途中で失敗したら、次の同期でやり直す）
     index[f.id] = f.modifiedTime

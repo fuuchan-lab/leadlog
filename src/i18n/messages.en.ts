@@ -9,6 +9,12 @@ export const en: Record<MessageKey, string> = {
   'common.save': 'Save',
   'common.edit': 'Edit',
   'common.delete': 'Delete',
+  'exhibition.confirmDiscard': 'Discard unsaved changes and open the selected event?',
+  'exhibitionDelete.missingPhotos': '{n} card image(s) could not be included in the backup (any originals remain in the LeadLog folder on Drive). Delete anyway?',
+  'list.confirmDiscardEdit': 'The lead you are editing has unsaved changes. Discard them and edit another lead?',
+  'form.saveFailed': 'Could not save. Please try again.',
+  'dash.devices': '{n} devices',
+  'devices.removeFailed': 'Could not remove the device. Check your connection.',
   'common.add': 'Add',
 
   'header.eyebrow': 'Exhibition Lead Manager',

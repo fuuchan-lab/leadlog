@@ -1,6 +1,7 @@
 import { useBusy } from '../busy.ts'
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { authorLabel } from '../device.ts'
+import { describeError } from '../errors.ts'
 import { findDuplicates } from '../duplicates.ts'
 import { belongsTo, isUnassigned, periodOf, type Exhibition } from '../exhibitions.ts'
 import { TRASH_DAYS, type ExhibitionRef, type PhotoReplacement } from '../hooks/useLeads.ts'
@@ -13,6 +14,7 @@ import { EditPhoto } from './EditPhoto.tsx'
 import { LeadForm, type FormLists } from './LeadForm.tsx'
 import { LeadPhoto } from './LeadPhoto.tsx'
 import { LeadPopup } from './LeadPopup.tsx'
+import { StatusMessage } from './StatusMessage.tsx'
 
 interface Props {
   leads: Lead[]
@@ -72,7 +74,7 @@ const pick = (l: Lead): LeadFields => ({
  * 登録したリードの一覧。検索・重要度での絞り込み・編集・削除ができる。
  * 表示する範囲は「この展示会」「未分類」「すべての展示会」「ごみ箱」。削除はごみ箱に入れ、ごみ箱から元に戻せる
  */
-export function LeadList({
+export const LeadList = memo(function LeadList({
   leads: allLeads,
   exhibition,
   allImportance,
@@ -102,7 +104,13 @@ export function LeadList({
     fields: LeadFields
     exhibitionId: string
     photo?: PhotoReplacement
+    /** 編集を始めた時の内容（保存していない変更があるかを見るため） */
+    initial: string
   } | null>(null)
+  /** 編集の欄で、名刺を読み取っている途中か */
+  const [scanning, setScanning] = useState(false)
+  /** 保存・削除などの失敗 */
+  const [failure, setFailure] = useState<string | null>(null)
   useBusy('list-edit', editing !== null)
   const [popup, setPopup] = useState<Lead | null>(null)
   const [scopeState, setScope] = useState<Scope>('this')
@@ -133,14 +141,34 @@ export function LeadList({
   const currentExhibitionOf = (l: Lead) => exhibitions.find((e) => belongsTo(l, e))?.id ?? UNASSIGNED
   const run = async (job: () => Promise<void>) => {
     setBusy(true)
+    setFailure(null)
     try {
       await job()
+      return true
+    } catch (e) {
+      console.error('[list]', e)
+      setFailure(describeError(e))
+      return false
     } finally {
       setBusy(false)
     }
   }
 
-  const startEdit = (l: Lead) => setEditing({ id: l.id, fields: pick(l), exhibitionId: currentExhibitionOf(l) })
+  const contentOf = (fields: LeadFields, exhibitionId: string) => JSON.stringify([fields, exhibitionId])
+  /** 編集を始める。ほかのリードの編集で保存していない変更があれば、破棄してよいか確かめる。始めたら true */
+  const startEdit = (l: Lead): boolean => {
+    if (editing?.id === l.id) return true
+    const dirty = editing !== null && (editing.photo !== undefined || contentOf(editing.fields, editing.exhibitionId) !== editing.initial)
+    if (dirty && !confirm(t('list.confirmDiscardEdit'))) return false
+    const fields = pick(l)
+    const exhibitionId = currentExhibitionOf(l)
+    setEditing({ id: l.id, fields, exhibitionId, initial: contentOf(fields, exhibitionId) })
+    return true
+  }
+  /** ごみ箱に入れる。編集中のリードなら、編集も終える */
+  const trashLeads = async (list: Lead[]) => {
+    if (await run(() => onTrash(list))) setEditing((cur) => (cur && list.some((l) => l.id === cur.id) ? null : cur))
+  }
 
   const duplicates = useMemo(() => findDuplicates(leads), [leads])
   const byId = (list: Category[], id: string) => list.find((c) => c.id === id)
@@ -227,6 +255,7 @@ export function LeadList({
         </>
       )}
       {leads.length === 0 && <p className="muted">{t('list.empty')}</p>}
+      {failure && !editing && <StatusMessage kind="error" text={t('form.saveFailed')} detail={failure} />}
 
       <ul className="history">
         {filtered.slice(0, limit).map((l) => {
@@ -267,7 +296,7 @@ export function LeadList({
                       className="link danger"
                       disabled={busy}
                       onClick={() => {
-                        if (confirm(t('list.confirmDelete'))) void run(() => onTrash([l]))
+                        if (confirm(t('list.confirmDelete'))) void trashLeads([l])
                       }}
                     >
                       {t('common.delete')}
@@ -290,6 +319,7 @@ export function LeadList({
                         photoId={l.photoId ?? undefined}
                         photo={editing.photo?.blob ?? null}
                         aiKey={aiKey}
+                        onBusy={setScanning}
                         current={editing.fields}
                         onApplyAi={(patch) =>
                           setEditing((cur) => (cur && cur.id === l.id ? { ...cur, fields: { ...cur.fields, ...patch } } : cur))
@@ -322,22 +352,18 @@ export function LeadList({
                       ))}
                     </select>
                   </label>
+                  {failure && <StatusMessage kind="error" text={t('form.saveFailed')} detail={failure} />}
                   <div className="row">
                     <button className="link" onClick={() => setEditing(null)}>
                       {t('common.cancel')}
                     </button>
                     <button
                       className="primary"
-                      disabled={!hasContent(editing.fields)}
+                      disabled={!hasContent(editing.fields) || scanning || busy}
                       onClick={async () => {
                         const moved = editing.exhibitionId !== currentExhibitionOf(l)
-                        await onUpdate(
-                          l,
-                          editing.fields,
-                          moved ? refOf(editing.exhibitionId === UNASSIGNED ? '' : editing.exhibitionId) : undefined,
-                          editing.photo,
-                        )
-                        setEditing(null)
+                        const target = moved ? refOf(editing.exhibitionId === UNASSIGNED ? '' : editing.exhibitionId) : undefined
+                        if (await run(() => onUpdate(l, editing.fields, target, editing.photo))) setEditing(null)
                       }}
                     >
                       {t('common.save')}
@@ -425,7 +451,7 @@ export function LeadList({
           className="danger-btn bulk-delete"
           disabled={busy}
           onClick={() => {
-            if (confirm(t('list.confirmDeleteAll', { n: filtered.length }))) void run(() => onTrash(filtered))
+            if (confirm(t('list.confirmDeleteAll', { n: filtered.length }))) void trashLeads(filtered)
           }}
         >
           🗑 {t('list.deleteAll', { n: filtered.length })}
@@ -462,7 +488,7 @@ export function LeadList({
             scope === 'trash'
               ? undefined
               : () => {
-                  startEdit(popup)
+                  if (!startEdit(popup)) return
                   setPopup(null)
                   // 一覧の中で開いた編集の欄を見せる
                   requestAnimationFrame(() =>
@@ -476,11 +502,11 @@ export function LeadList({
               : () => {
                   if (!confirm(t('list.confirmDelete'))) return
                   setPopup(null)
-                  void run(() => onTrash([popup]))
+                  void trashLeads([popup])
                 }
           }
         />
       )}
     </section>
   )
-}
+})

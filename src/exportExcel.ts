@@ -2,8 +2,9 @@ import writeExcelFile from 'write-excel-file/universal'
 import { patchWorkbook } from './xlsxPatch.ts'
 import { chunkText, DATA_SHEET_NAME } from './excelPackage.ts'
 import { findDuplicates } from './duplicates.ts'
-import { ensureFolder, ensureSubfolder, uploadFile } from './drive.ts'
+import { ensureFolder, ensureSubfolder, listFolderFiles, uploadFile } from './drive.ts'
 import { CARD_MAX_HEIGHT, CARD_MAX_WIDTH, cardsSheet, exportFileName, exportPackageName, hourlySheet, leadsSheet } from './excelData.ts'
+import { mapLimit } from './mapLimit.ts'
 import { loadLeadPhoto } from './photos.ts'
 import { fitSize, imageSize } from './scan/logo.ts'
 import { PACKAGE_DATA_FILE, photoFileName, serializePackage } from './syncMerge.ts'
@@ -13,7 +14,10 @@ import type { Exhibition } from './exhibitions.ts'
 import type { SharedSettings } from './settings.ts'
 import type { Lead } from './types.ts'
 
-export const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+/** 画像の読み出し・アップロードを同時に行う数 */
+const PARALLEL = 4
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 /** リードの一覧を Excel ブック (.xlsx) にする。「リード」（以前の集約表と同じ形）と「時間帯別」の2シート */
 export async function buildWorkbook(
@@ -54,15 +58,15 @@ export async function buildWorkbook(
   const cardImages = []
   try {
     const photos = new Map<string, { blob: Blob; width: number; height: number }>()
-    for (const l of leads) {
-      if (!l.photoId || l.deleted) continue
+    await mapLimit(leads, PARALLEL, async (l) => {
+      if (!l.photoId || l.deleted) return
       try {
         const blob = await loadLeadPhoto(l.photoId)
         if (blob) photos.set(l.id, { blob, ...(await imageSize(blob)) })
       } catch (e) {
         console.error('[export-card]', e)
       }
-    }
+    })
     if (photos.size > 0) {
       cards = cardsSheet(leads, new Set(photos.keys()), ex, t)
       for (const tile of cards.tiles) {
@@ -114,6 +118,8 @@ export interface ExportResult {
   id?: string
   /** id が、ファイルではなくフォルダーを指しているか */
   isFolder?: boolean
+  /** 取り出せず、書き出しに入らなかった名刺画像の数 */
+  missingPhotos: number
 }
 
 /**
@@ -125,17 +131,18 @@ async function collectPackageFiles(
   ex: Exhibition | null,
   workbook: Blob,
   workbookName: string,
-): Promise<ZipEntry[]> {
+): Promise<{ files: ZipEntry[]; missingPhotos: number }> {
   const files: ZipEntry[] = [
     { name: workbookName, data: new Uint8Array(await workbook.arrayBuffer()) },
     { name: PACKAGE_DATA_FILE, data: new TextEncoder().encode(serializePackage(leads, ex)) },
   ]
-  for (const l of leads) {
-    if (!l.photoId) continue
-    const photo = await loadLeadPhoto(l.photoId)
-    if (photo) files.push({ name: photoFileName(l.photoId), data: new Uint8Array(await photo.arrayBuffer()) })
-  }
-  return files
+  const ids = leads.flatMap((l) => (l.photoId ? [l.photoId] : []))
+  const photos = await mapLimit(ids, PARALLEL, async (id): Promise<ZipEntry | null> => {
+    const photo = await loadLeadPhoto(id)
+    return photo && { name: photoFileName(id), data: new Uint8Array(await photo.arrayBuffer()) }
+  })
+  const found = photos.filter((p) => p !== null)
+  return { files: [...files, ...found], missingPhotos: ids.length - found.length }
 }
 
 /**
@@ -157,16 +164,18 @@ export async function exportToDrive(
   const folderName = folderNameOverride ?? exportPackageName(ex?.name ?? '', now)
   const folderId = await ensureFolder()
   const subId = await ensureSubfolder(folderId, folderName)
-  const files = await collectPackageFiles(leads, ex, workbook, workbookName)
-  for (const f of files) {
-    await uploadFile({
+  const { files, missingPhotos } = await collectPackageFiles(leads, ex, workbook, workbookName)
+  // 前に書き出した画像は送り直さない（画像は撮り直すと別の名前になるので、同じ名前なら中身も同じ）
+  const uploaded = new Set((await listFolderFiles(subId)).filter((f) => f.name.startsWith('card-')).map((f) => f.name))
+  await mapLimit(files.filter((f) => !uploaded.has(f.name)), PARALLEL, (f) =>
+    uploadFile({
       name: f.name,
       mimeType: f.name.endsWith('.json') ? 'application/json' : f.name.endsWith('.jpg') ? 'image/jpeg' : XLSX_MIME,
       blob: new Blob([f.data.slice()]),
       parentId: subId,
-    })
-  }
-  return { name: folderName, id: subId, isFolder: true }
+    }),
+  )
+  return { name: folderName, id: subId, isFolder: true, missingPhotos }
 }
 
 /** この端末にダウンロードする（ログインしていない時・オフラインの時にも使える）。ZIP に Excel・名刺画像・データをまとめる */
@@ -180,7 +189,7 @@ export async function exportToDevice(
   const workbook = await buildWorkbook(leads, settings, ex, t, lang)
   const now = new Date()
   const workbookName = exportFileName(ex?.name ?? '', now)
-  const files = await collectPackageFiles(leads, ex, workbook, workbookName)
+  const { files, missingPhotos } = await collectPackageFiles(leads, ex, workbook, workbookName)
   const zip = await createZip(files)
   const name = `${exportPackageName(ex?.name ?? '', now)}.zip`
   const url = URL.createObjectURL(zip)
@@ -191,5 +200,5 @@ export async function exportToDevice(
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
-  return { name }
+  return { name, missingPhotos }
 }

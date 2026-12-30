@@ -47,7 +47,7 @@ async function applyImport(
     if (remote.deleted) continue
     const merged = mergeLead(localMap.get(remote.id), remote)
     if (!merged) continue
-    let photoId = merged.photoId
+    const photoId = merged.photoId
     if (photoId) {
       if (await getPhoto(photoId)) {
         withPhoto++
@@ -56,13 +56,12 @@ async function applyImport(
         if (photo) {
           await putPhoto({ id: photoId, blob: photo, synced: false })
           withPhoto++
-        } else {
-          photoId = null
         }
+        // 控えに画像が無くても、画像の ID は残す（消すと、画像を持っているほかの端末でも画像が外れてしまう）
       }
     }
     // この端末のファイルで送るよう、最後に変えたのはこの端末にする（ほかの端末・ほかのアカウントの控えでも）
-    const lead = { ...merged, photoId, updatedBy: currentAuthor(), synced: false }
+    const lead = { ...merged, updatedBy: currentAuthor(), synced: false }
     await putLead(lead)
     localMap.set(lead.id, lead)
     imported++

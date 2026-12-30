@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useI18n.ts'
-import { loadLeadPhoto, reloadLeadPhoto } from '../photos.ts'
+import { loadLeadPhoto, onPhotoAvailable, reloadLeadPhoto } from '../photos.ts'
 
 interface Props {
   id: string
@@ -19,6 +19,8 @@ export function LeadPhoto({ id, className, explain = false, onClick, alt }: Prop
   /** 表示に失敗して、ドライブから取り直したか（1回だけ） */
   const retried = useRef(false)
   const objectUrl = useRef<string | null>(null)
+  /** 今表示している画像の ID（画面から外れたら null。取り直しの結果を、外れた後に使わないため） */
+  const shownId = useRef<string | null>(null)
 
   const show = useCallback(
     (blob: Blob | null) => {
@@ -32,11 +34,21 @@ export function LeadPhoto({ id, className, explain = false, onClick, alt }: Prop
   useEffect(() => {
     let cancelled = false
     retried.current = false
-    void loadLeadPhoto(id).then((blob) => {
-      if (!cancelled) show(blob)
-    })
+    shownId.current = id
+    let stopWaiting: (() => void) | undefined
+    const load = () =>
+      void loadLeadPhoto(id).then((blob) => {
+        if (cancelled) return
+        show(blob)
+        // 取れなかった時は、次の同期の後にもう一度試す
+        if (blob) stopWaiting?.()
+        else stopWaiting ??= onPhotoAvailable(id, load)
+      })
+    load()
     return () => {
       cancelled = true
+      shownId.current = null
+      stopWaiting?.()
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
       objectUrl.current = null
     }
@@ -53,7 +65,10 @@ export function LeadPhoto({ id, className, explain = false, onClick, alt }: Prop
     }
     retried.current = true
     setState({ id, url: null, done: false })
-    void reloadLeadPhoto(id).then(show)
+    const mine = shownId.current
+    void reloadLeadPhoto(id).then((blob) => {
+      if (mine !== null && shownId.current === mine) show(blob)
+    })
   }
 
   const current = state.id === id ? state : { url: null, done: false }

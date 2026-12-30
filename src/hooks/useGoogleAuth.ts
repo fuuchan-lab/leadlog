@@ -74,6 +74,9 @@ export function useGoogleAuth() {
    */
   const [needsReauth, setNeedsReauth] = useState(false)
 
+  /** ログインの処理の番号。途中でログアウト・アカウントの切り替えをしたら、前の処理の結果は使わない */
+  const generation = useRef(0)
+
   const say = useCallback((n: Notice) => {
     setNotice(n)
     // 成功のお知らせだけ自動で消す。失敗は、ログイン画面から戻ってきた時にも読めるよう、閉じるまで残す
@@ -82,11 +85,12 @@ export function useGoogleAuth() {
 
   /** ログインしてドライブのフォルダーを確保する。成功したら true */
   const connect = useCallback(
-    async (prompt: string | null = null, restoring = false): Promise<boolean> => {
+    async (prompt: string | null = null, restoring = false, reauth = false): Promise<boolean> => {
       if (!isDriveConfigured()) {
         say({ kind: 'error', key: 'notice.noClientId' })
         return false
       }
+      const mine = ++generation.current
       setConnecting(true)
       // 前回のアカウントを Google に伝えて、アカウントを選ぶ画面を飛ばす（選び直す時は伝えない）
       setLoginHint(prompt === 'select_account' ? null : (loadCachedAccount()?.email ?? null))
@@ -99,14 +103,24 @@ export function useGoogleAuth() {
         }
         const folderId = await ensureFolder()
         const info = await fetchUserInfo()
+        if (mine !== generation.current) return false
         setSession(true)
-        const next = { email: info.email, name: info.name, avatarUrl: info.picture, folderId }
+        // 名前などを取れなかった時（通信の失敗）は、同じアカウントなら前回のものを残す
+        const before = loadCachedAccount()
+        const same = before?.folderId === folderId ? before : null
+        const next = {
+          email: info.email ?? same?.email ?? null,
+          name: info.name ?? same?.name ?? null,
+          avatarUrl: info.picture ?? same?.avatarUrl ?? null,
+          folderId,
+        }
         saveCachedAccount(next)
         offlineRestored.current = false
         setNeedsReauth(false)
         setAccount(next)
         return true
       } catch (e) {
+        if (mine !== generation.current) return false
         // 電波がないだけなら、ログインを取り消さない。前回のアカウントのまま開き、ネットが戻ったら再接続する
         const cached = loadCachedAccount()
         if (restoring && cached && (isNetworkError(e) || navigator.onLine === false)) {
@@ -120,6 +134,8 @@ export function useGoogleAuth() {
           setAccount(cached)
           return true
         }
+        // タップで取り直そうとした時に通信できなかっただけなら、ログアウトしない。次のタップでもう一度試す
+        if (reauth && cached && (isNetworkError(e) || navigator.onLine === false)) return false
         setNeedsReauth(false)
         setAccount(null)
         setSession(false)
@@ -137,7 +153,9 @@ export function useGoogleAuth() {
         }
         return false
       } finally {
-        setConnecting(false)
+        if (mine === generation.current) setConnecting(false)
+        // 待っている間にログアウトした時は、後から届いたトークンを残さない
+        else if (!hasSession()) clearToken()
       }
     },
     [say],
@@ -164,11 +182,13 @@ export function useGoogleAuth() {
   // 許可済みなら Google の画面は開いてすぐ閉じる
   useEffect(() => {
     if (!needsReauth) return
+    let trying = false
     const onClick = () => {
-      document.removeEventListener('click', onClick, true)
+      if (trying || !navigator.onLine) return
+      trying = true
       // 「取り直し待ち」は、取り直しが終わるまで解除しない（先に解除すると、トークンがないまま同期が始まって失敗する）。
       // 成功・ログアウトのどちらでも、connect の中で解除される
-      void connect()
+      void connect(null, false, true).finally(() => (trying = false))
     }
     document.addEventListener('click', onClick, true)
     return () => document.removeEventListener('click', onClick, true)
@@ -180,7 +200,12 @@ export function useGoogleAuth() {
     }
   }, [connect, say])
 
+  /** 使っている間にトークンが切れた。前回のアカウントのまま、次に画面をタップした時に取り直す */
+  const requireReauth = useCallback(() => setNeedsReauth(true), [])
+
   const signOut = useCallback(() => {
+    generation.current++
+    setConnecting(false)
     setLoginHint(null)
     signOutDrive()
     clearSyncIndex()
@@ -202,7 +227,7 @@ export function useGoogleAuth() {
     }
   }, [connect, say])
 
-  return { account, needsReauth, connecting, notice, dismissNotice: () => setNotice(null), login, signOut, switchAccount }
+  return { account, needsReauth, requireReauth, connecting, notice, dismissNotice: () => setNotice(null), login, signOut, switchAccount }
 }
 
 export type GoogleAuth = ReturnType<typeof useGoogleAuth>

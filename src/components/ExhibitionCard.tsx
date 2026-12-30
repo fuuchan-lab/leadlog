@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { putPhoto } from '../db.ts'
 import { describeError } from '../errors.ts'
 import { belongsTo, dayCount, newExhibition, parseDate, type Exhibition } from '../exhibitions.ts'
@@ -20,6 +20,8 @@ interface Props {
   loggedIn: boolean
   /** 一覧で選んだ展示会を「既存の展示会を開く」で開いた後、ホームの画面に戻る */
   onOpened: () => void
+  /** 端末のリードを読み直す（削除の前の同期で、ほかの端末のリードを取り込んだ時） */
+  onSynced: () => Promise<void>
 }
 
 /** 下の入力欄が「編集」（開いている展示会を直す）か「新しい展示会」を作るか */
@@ -42,11 +44,13 @@ const fieldsOf = (e: Exhibition): ExhibitionFields => ({
  * 「既存の展示会を開く」は、一覧で選んだ展示会をこの端末で開き、ホームの画面に戻る。
  * 展示会の一覧と内容は全員で共有し、どれを開くかは端末ごと
  */
-export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
+export function ExhibitionCard({ shared, leads, loggedIn, onOpened, onSynced }: Props) {
   const { t, lang } = useI18n()
   const { current, exhibitions } = shared
   const [tab, setTab] = useState<FormTab>(current ? 'edit' : 'new')
   const [draft, setDraft] = useState<ExhibitionFields>(() => fieldsOf(current ?? newExhibition('draft')))
+  /** 編集中の入力欄の元になった、展示会の ID と内容（同期で変わったことに気づくため） */
+  const [base, setBase] = useState(() => (current ? { id: current.id, fields: fieldsOf(current) } : null))
   const [saved, setSaved] = useState(false)
   const logoInput = useRef<HTMLInputElement>(null)
   const [logoError, setLogoError] = useState<string | null>(null)
@@ -76,8 +80,23 @@ export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
     setDraft(fieldsOf(next === 'edit' && current ? current : newExhibition('draft')))
   }
 
+  // 開いている展示会が、同期などで変わった時に、入力欄を合わせる。
+  // 合わせないと、古い内容や別の展示会の内容で上書き保存してしまう
+  if (current && (base?.id !== current.id || JSON.stringify(base.fields) !== JSON.stringify(fieldsOf(current)))) {
+    const latest = fieldsOf(current)
+    setBase({ id: current.id, fields: latest })
+    if (tab === 'edit') {
+      // 同じ展示会なら、この画面で直した項目はそのまま残し、ほかの項目だけ新しい内容にする
+      const edited =
+        base?.id === current.id
+          ? Object.fromEntries(Object.entries(draft).filter(([k, v]) => v !== base.fields[k as keyof ExhibitionFields]))
+          : {}
+      setDraft({ ...latest, ...edited })
+    }
+  }
+
   const set = (patch: Partial<ExhibitionFields>) => {
-    setDraft({ ...draft, ...patch })
+    setDraft((cur) => ({ ...cur, ...patch }))
     setSaved(false)
   }
 
@@ -120,26 +139,38 @@ export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
   const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase()
   /** 新しく作ろうとしている名前と紛らわしい、既存の展示会（自分自身は除く） */
   const similarExisting = shared.settings.exhibitions.find(
-    (e) => !e.deleted && e.id !== current?.id && normalizeName(e.name) === normalizeName(cleaned.name) && e.name !== cleaned.name,
+    (e) => !e.deleted && (tab === 'new' || e.id !== current?.id) && normalizeName(e.name) === normalizeName(cleaned.name) && e.name !== cleaned.name,
   )
   /** 紛らわしい名前のまま作成してよいか確認する。問題なければ（確認不要なら）true */
   const confirmCreate = (): boolean =>
     !similarExisting || confirm(t('exhibition.confirmSimilarName', { existing: similarExisting.name, entered: cleaned.name }))
-  const changed = current !== null && JSON.stringify(cleaned) !== JSON.stringify(fieldsOf(current))
+  /** 変えた項目だけ（変えていない項目は、ほかの端末の新しい内容を残す） */
+  const changedFields: Partial<ExhibitionFields> = current
+    ? Object.fromEntries(Object.entries(cleaned).filter(([k, v]) => v !== fieldsOf(current)[k as keyof ExhibitionFields]))
+    : {}
+  const changed = Object.keys(changedFields).length > 0
 
   // 「戻る」で「変更を保存しますか？」を出すための登録。展示会名が空のものは保存できないので、変更なしとみなす
   const unsaved = cleaned.name !== '' && ((tab === 'edit' && changed) || tab === 'new')
   useLeaveGuard('exhibition', unsaved, () => {
-    // 「戻る」からの自動保存では、確認のダイアログを出せない（ユーザーの操作を待てないため）。
-    // 紛らわしい名前の時は、念のため作らない（設定の画面に留まって、手動で「作成して開く」を押してもらう）
     if (tab === 'new') {
-      if (!similarExisting) shared.createExhibition(cleaned)
-    } else if (current) shared.updateExhibition(current.id, cleaned)
+      // 紛らわしい名前をやめた時は、保存せずに設定の画面に留まる
+      if (!confirmCreate()) return false
+      shared.createExhibition(cleaned)
+    } else if (current) shared.updateExhibition(current.id, changedFields)
+    return true
   })
+
+  /** 展示会ごとのリードの件数（入力のたびに数え直さない） */
+  const counts = useMemo(
+    () => new Map(exhibitions.map((e) => [e.id, leads.filter((l) => belongsTo(l, e)).length])),
+    [exhibitions, leads],
+  )
 
   /** 一覧で選んだ展示会を開いて、ホームの画面に戻る */
   const openPicked = () => {
     if (!pickedId) return
+    if (unsaved && !confirm(t('exhibition.confirmDiscard'))) return
     shared.openExhibition(pickedId)
     onOpened()
   }
@@ -162,6 +193,7 @@ export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
           settings={shared.settings}
           loggedIn={loggedIn}
           onCancel={() => setDeleting(null)}
+          onSynced={onSynced}
           onDeleted={(folder) => {
             const wasCurrent = deleting.id === current?.id
             shared.removeExhibition(deleting.id)
@@ -175,7 +207,7 @@ export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
       {exhibitions.length > 0 && (
         <ul className="exhibition-list">
           {exhibitions.map((e) => {
-            const count = leads.filter((l) => belongsTo(l, e)).length
+            const count = counts.get(e.id) ?? 0
             const isCurrent = e.id === current?.id
             const isPicked = e.id === pickedId
             return (
@@ -346,7 +378,7 @@ export function ExhibitionCard({ shared, leads, loggedIn, onOpened }: Props) {
                   className="primary"
                   disabled={!changed || !cleaned.name}
                   onClick={() => {
-                    shared.updateExhibition(current.id, cleaned)
+                    shared.updateExhibition(current.id, changedFields)
                     setSaved(true)
                   }}
                 >

@@ -77,7 +77,9 @@ export function Header({ auth, sync, unsyncedCount }: Props) {
           {auth.notice.kind === 'error' && (
             <>
               <br />
-              <span className="small muted">{t('notice.dismissHint')}</span>
+              <button type="button" className="link small">
+                {t('notice.dismissHint')}
+              </button>
             </>
           )}
         </p>

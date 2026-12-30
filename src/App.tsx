@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { adScriptLoaded, isAdFreeAccount } from './adsense.ts'
+import { adScriptLoaded } from './adsense.ts'
+import { isAdFreeAccount, useAdsOff } from './adsOff.ts'
+import { requestApply } from './busy.ts'
 import { BottomDock, type Tab } from './components/BottomDock.tsx'
 import { CaptureCard } from './components/CaptureCard.tsx'
 import { Header } from './components/Header.tsx'
@@ -37,7 +39,7 @@ export default function App() {
     [allLeads, shared.settings.exhibitions],
   )
   const auth = useGoogleAuth()
-  const sync = useSync(auth.account !== null && !auth.needsReauth, unsyncedCount, shared.dirty, reload, shared.refresh, lang)
+  const sync = useSync(auth.account !== null && !auth.needsReauth, unsyncedCount, shared.dirty, reload, shared.refresh, lang, auth.requireReauth)
 
   // 認定のアカウントでログインしている時は、広告を出さない。ログインの復元を待つ間に広告を読み込まないよう、
   // 前回ログインしたアカウントで先に判定する（確かめ終わるまでは出さない）
@@ -55,11 +57,15 @@ export default function App() {
     }
   }, [email])
   const adFreeChecked = adFree !== null && adFree.email === email
-  // 広告を読み込んだ後で認定のアカウントにログインした時は、読み込み直して広告を外す
+  const adsOff = useAdsOff()
+  /** 広告のスクリプトを、この画面に残しておいてはいけないか（AI のキーがある・認定のアカウント） */
+  const mustRemoveAds = shared.settings.aiKey !== '' || adsOff || (adFreeChecked && adFree.free)
+  // 広告を読み込んだ後で、認定のアカウントにログインした時・ほかの端末で設定した AI のキーが同期で届いた時は、
+  // 画面を読み込み直して広告を外す（入力や読み取りの途中なら、終わってから）
   useEffect(() => {
-    if (adFreeChecked && adFree.free && adScriptLoaded()) location.reload()
-  }, [adFreeChecked, adFree])
-  const noAds = shared.settings.aiKey !== '' || !adFreeChecked || adFree.free
+    if (mustRemoveAds && adScriptLoaded()) requestApply(() => location.reload())
+  }, [mustRemoveAds])
+  const noAds = mustRemoveAds || !adFreeChecked
 
   // ログインしていて電波のある時に、名刺の読み取りの部品を先にダウンロードしておく（会場で最初の1枚からすぐ読めるように）。
   // 保存済みなら取りに行かない。データ節約モードの時はしない（最初に読み取る時に取りに行く）
@@ -237,8 +243,8 @@ export default function App() {
       {pendingTab && (
         <SaveChangesModal
           onSave={() => {
-            saveAllChanges()
-            leaveSettings()
+            if (saveAllChanges()) leaveSettings()
+            else setPendingTab(null)
           }}
           onDiscard={leaveSettings}
           onCancel={() => setPendingTab(null)}

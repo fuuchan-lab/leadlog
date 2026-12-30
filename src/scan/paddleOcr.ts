@@ -5,6 +5,7 @@
  * 計算そのものは paddle.ts
  */
 import type { PaddleEngine, OrtSession } from './paddle.ts'
+import { withGpu, type GpuMode } from './paddleGpu.ts'
 
 /** 読み込むファイル（public/ocr/）。大きさは、進み具合を出すための目安（バイト） */
 const FILES = {
@@ -14,16 +15,14 @@ const FILES = {
 }
 const TOTAL = Object.values(FILES).reduce((n, f) => n + f.size, 0)
 
-const urlOf = (path: string) => new URL(path, document.baseURI).href
+const urlOf = (path: string, base = document.baseURI) => new URL(path, base).href
 
 let enginePromise: Promise<PaddleEngine> | null = null
 let ready = false
 
-export const isPaddleReady = () => ready
-
 /** ファイルを読み込む。読み込んだ量を onBytes に伝える */
-async function download(path: string, onBytes: (n: number) => void): Promise<ArrayBuffer> {
-  const res = await fetch(urlOf(path))
+async function download(path: string, onBytes: (n: number) => void, base?: string): Promise<ArrayBuffer> {
+  const res = await fetch(urlOf(path, base))
   if (!res.ok) throw new Error(`ocr-download-failed: ${path} ${res.status}`)
   if (!res.body) {
     const buf = await res.arrayBuffer()
@@ -98,8 +97,16 @@ async function loadRuntime() {
   return ort
 }
 
+interface LoadOptions {
+  /** モデルを探す場所（Worker の中では document が無いので、渡してもらう） */
+  baseUrl?: string
+  /** 文字の場所を探す計算に GPU を使うか（省略すると使わない） */
+  gpu?: GpuMode
+  onGpuDecided?: (mode: 'on' | 'off') => void
+}
+
 /** モデルを読み込んで、読み取りの準備をする（2回目からはすぐ返る）。onProgress は 0〜1 */
-export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngine> {
+export function loadPaddle(onProgress?: (p: number) => void, { baseUrl, gpu = 'off', onGpuDecided }: LoadOptions = {}): Promise<PaddleEngine> {
   enginePromise ??= (async () => {
     let loaded = 0
     const onBytes = (n: number) => {
@@ -109,9 +116,9 @@ export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngi
     // 大きい部品なので、使う時だけ読み込む
     const [ort, det, rec, dict] = await Promise.all([
       loadRuntime(),
-      download(FILES.det.path, onBytes),
-      download(FILES.rec.path, onBytes),
-      download(FILES.dict.path, onBytes),
+      download(FILES.det.path, onBytes, baseUrl),
+      download(FILES.rec.path, onBytes, baseUrl),
+      download(FILES.dict.path, onBytes, baseUrl),
     ])
     const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' } as const
     const detSession = await ort.InferenceSession.create(new Uint8Array(det), options)
@@ -119,8 +126,17 @@ export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngi
     const chars = new TextDecoder().decode(dict).replace(/\r?\n$/, '').split(/\r?\n/)
     ready = true
     onProgress?.(1)
+    const cpuDet = detSession as unknown as OrtSession
     const engine: PaddleEngine = {
-      det: detSession as unknown as OrtSession,
+      det:
+        gpu === 'off'
+          ? cpuDet
+          : withGpu(cpuDet, {
+              mode: gpu,
+              // 読み込んだモデルはメモリに残していないので、端末に保存されたものを読み直す
+              loadModel: async () => new Uint8Array(await download(FILES.det.path, () => {}, baseUrl)),
+              onDecided: (mode) => onGpuDecided?.(mode),
+            }),
       rec: recSession as unknown as OrtSession,
       chars,
       tensor: (data: Float32Array, dims: number[]) => new ort.Tensor('float32', data, dims),
@@ -135,6 +151,16 @@ export function loadPaddle(onProgress?: (p: number) => void): Promise<PaddleEngi
   return enginePromise
 }
 
+/** 読み取りに使うファイル（この端末で使う分） */
+const neededUrls = () => [...Object.values(FILES).map((f) => urlOf(f.path)), canRunFast() ? RUNTIME_WASM.fast : RUNTIME_WASM.legacy]
+
+/** 読み取りの部品が、すべてこの端末に保存されているか（電波がなくても読み取れるか） */
+export async function isPaddleStored(): Promise<boolean> {
+  if (typeof caches === 'undefined') return false
+  const found = await Promise.all(neededUrls().map((url) => caches.match(url)))
+  return found.every((r) => r !== undefined)
+}
+
 /** ダウンロードした部品を入れておく場所（vite.config.ts の runtimeCaching と同じ名前。読み取りの時は、ここから読む） */
 const CACHE_NAME = 'paddle-ocr'
 let prefetching: Promise<void> | null = null
@@ -147,10 +173,9 @@ let prefetching: Promise<void> | null = null
 export function prefetchPaddle(): Promise<void> {
   prefetching ??= (async () => {
     if (ready || typeof caches === 'undefined') return
-    const urls = [...Object.values(FILES).map((f) => urlOf(f.path)), canRunFast() ? RUNTIME_WASM.fast : RUNTIME_WASM.legacy]
     const cache = await caches.open(CACHE_NAME)
     // 大きいので1つずつ（ほかの通信の邪魔をしないように）
-    for (const url of urls) {
+    for (const url of neededUrls()) {
       if (!navigator.onLine) return
       if (await caches.match(url)) continue
       const res = await fetch(url)

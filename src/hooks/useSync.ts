@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DeviceLimitError } from '../devices.ts'
-import { describeError } from '../errors.ts'
+import { describeError, needsUserGesture } from '../errors.ts'
 import { syncNow } from '../sync.ts'
 
 export type SyncStatus = 'idle' | 'syncing' | 'ok' | 'error' | 'offline' | 'limit'
@@ -34,6 +34,8 @@ export function useSync(
   onSynced: () => void,
   /** 初めて使う時の既定の設定（顧客の種類の名前）の言語 */
   lang: 'ja' | 'en',
+  /** ログインの期限が切れ、画面をタップしてもらわないと取り直せない時に呼ぶ */
+  onAuthExpired: () => void,
 ) {
   const [status, setStatus] = useState<SyncStatus>('idle')
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null)
@@ -65,13 +67,17 @@ export function useSync(
       setStatus('ok')
     } catch (e) {
       console.error('[sync]', e)
+      // 途中まで取り込んだ分を画面に出す（古い内容のまま編集されないように）
+      await reload().catch(() => {})
+      // 使っている間にログインの期限が切れた。繰り返しても取り直せないので、次のタップで取り直してもらう
+      if (needsUserGesture(e)) onAuthExpired()
       setError(describeError(e))
       setFailures((n) => n + 1)
       setStatus(e instanceof DeviceLimitError ? 'limit' : 'error')
     } finally {
       setSettled(true)
     }
-  }, [reload, onSynced, lang])
+  }, [reload, onSynced, lang, onAuthExpired])
 
   // ログイン直後に同期
   useEffect(() => {
@@ -87,7 +93,8 @@ export function useSync(
     if (!loggedIn || pending === 0) return
     const id = setTimeout(() => void run(), 1500)
     return () => clearTimeout(id)
-  }, [loggedIn, pending, run])
+    // 同期の間にもう一度直した時は件数が変わらないので、同期が終わるたびにも確かめる（lastSyncAt）
+  }, [loggedIn, pending, run, lastSyncAt])
 
   // 送れなかった時は、送っていない分が残っている間、少しずつ間を空けてやり直す
   // （端末の上限で同期できない時は、やり直しても同じなので続けない）

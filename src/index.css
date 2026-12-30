@@ -15,11 +15,6 @@
   --ok-text: #166534;
   --info-bg: #dbeafe;
   --info-text: #1e3a8a;
-  --gear-light: #c7d2fe;
-  --gear-mid: #4f7cf5;
-  --gear-dark: #1e3a8a;
-  --gear-hole-light: #4b5563;
-  --gear-hole-dark: #111827;
   --app-w: 560px;
   color-scheme: light dark;
   font-family: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Noto Sans JP', sans-serif;
@@ -49,11 +44,6 @@
   --ok-text: #bbf7d0;
   --info-bg: #172554;
   --info-text: #bfdbfe;
-  --gear-light: #e0e7ff;
-  --gear-mid: #60a5fa;
-  --gear-dark: #1d4ed8;
-  --gear-hole-light: #94a3b8;
-  --gear-hole-dark: #0b1220;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -74,11 +64,6 @@
     --ok-text: #bbf7d0;
     --info-bg: #172554;
     --info-text: #bfdbfe;
-    --gear-light: #e0e7ff;
-    --gear-mid: #60a5fa;
-    --gear-dark: #1d4ed8;
-    --gear-hole-light: #94a3b8;
-    --gear-hole-dark: #0b1220;
   }
 }
 
@@ -1648,19 +1633,6 @@ input[type='datetime-local'] {
 }
 
 /* ヘルプ */
-.help-button {
-  font-size: 1.25rem;
-  font-weight: 800;
-  color: var(--accent);
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--accent);
-  border-radius: 50%;
-  width: 40px;
-  height: 40px;
-}
 .help-card {
   gap: 6px;
   text-decoration: none;

@@ -107,22 +107,44 @@ export async function putLeads(leads: Lead[]) {
 }
 
 /**
+ * リードを直す。画面が持っている内容は、同期で取り込んだ分より古いことがあるので、
+ * 保存する直前に端末の最新の内容を読み直し、それに変更を加える（ほかの端末の編集を消さないため）。保存したリードを返す
+ */
+export async function modifyLeads(list: Lead[], modify: (latest: Lead) => Lead): Promise<Lead[]> {
+  if (list.length === 0) return []
+  const db = await getDB()
+  const tx = db.transaction('leads', 'readwrite')
+  const saved: Lead[] = []
+  for (const l of list) {
+    const next = modify((await tx.store.get(l.id)) ?? l)
+    await tx.store.put(next)
+    saved.push(next)
+  }
+  await tx.done
+  return saved
+}
+
+/**
  * ほかの端末のリードを取り込む。保存する直前に、端末の最新の内容と比べ直し、ほかの端末の版の方が新しい時だけ保存する
- * （同期の途中でこの端末で編集したリードを、古い版で上書きしないため）。保存したリードを返す
+ * （同期の途中でこの端末で編集したリードを、古い版で上書きしないため）。
+ * 保存したリードと、ほかの端末で撮り直されて使わなくなった画像の ID を返す
  */
 export async function mergeRemoteLeads(remotes: RemoteLead[], merge: (local: Lead | undefined, remote: RemoteLead) => Lead | null) {
-  if (remotes.length === 0) return []
+  const replacedPhotos: string[] = []
+  if (remotes.length === 0) return { saved: [], replacedPhotos }
   const db = await getDB()
   const tx = db.transaction('leads', 'readwrite')
   const saved: Lead[] = []
   for (const remote of remotes) {
-    const merged = merge(await tx.store.get(remote.id), remote)
+    const local = await tx.store.get(remote.id)
+    const merged = merge(local, remote)
     if (!merged) continue
+    if (local?.photoId && local.photoId !== merged.photoId) replacedPhotos.push(local.photoId)
     await tx.store.put(merged)
     saved.push(merged)
   }
   await tx.done
-  return saved
+  return { saved, replacedPhotos }
 }
 
 /** 同期の間に編集されていなければ、同期済みにする */

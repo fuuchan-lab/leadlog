@@ -19,16 +19,22 @@ interface Props {
   current: Extracted
   /** AI の再解析で選んだ項目を、入力欄に入れる */
   onApplyAi: (patch: Partial<Extracted>) => void
+  /** 読み取りの途中か（途中で保存すると、読み取った内容が入らないため） */
+  onBusy: (busy: boolean) => void
 }
 
 /**
  * 編集中のリードの、名刺・バッジの画像。「撮り直し」「画像を選ぶ」で差し替えられる
  * （手入力で登録したリードには、あとから画像を付けられる）。差し替えは編集を保存した時に反映する
  */
-export function EditPhoto({ photoId, photo, onPhoto, onOcr, aiKey, current, onApplyAi }: Props) {
+export function EditPhoto({ photoId, photo, onPhoto, onOcr, aiKey, current, onApplyAi, onBusy }: Props) {
   const { t } = useI18n()
   const [message, setMessage] = useState<ScanMessage>(null)
   const scan = useCardScan({ onPhoto, onOcr, onMessage: setMessage, aiKey, doneText: t('edit.ocrDone') })
+  useEffect(() => {
+    onBusy(scan.busy)
+    return () => onBusy(false)
+  }, [scan.busy, onBusy])
   const [preview, setPreview] = useState<{ photo: Blob; url: string } | null>(null)
 
   useEffect(() => {

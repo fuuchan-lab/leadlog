@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useAdsOff } from '../adsOff.ts'
-import { ADSENSE_CLIENT, ADSENSE_SLOT, isAndroidApp } from '../adsense.ts'
+import { ADSENSE_CLIENT, ADSENSE_SLOT, adScriptLoaded, isAndroidApp } from '../adsense.ts'
 
 declare global {
   interface Window {
@@ -21,13 +20,13 @@ const GIVE_UP_MS = 15000
  * push の失敗）は、空白の枠を残さないよう、広告の DOM（.ad-banner ごと）を消す
  */
 export function AdBanner({ disabled = false }: { disabled?: boolean }) {
-  const adsOff = useAdsOff()
-  const requested = useRef(false)
+  /** 広告を頼んだ枠（枠を作り直した時は、新しい枠の分をもう一度頼む） */
+  const requested = useRef<HTMLModElement | null>(null)
   const insRef = useRef<HTMLModElement>(null)
   const [removed, setRemoved] = useState(false)
 
   useEffect(() => {
-    if (!enabled || disabled || adsOff) return
+    if (!enabled || disabled) return
     const ins = insRef.current
     if (!ins) return
 
@@ -44,14 +43,16 @@ export function AdBanner({ disabled = false }: { disabled?: boolean }) {
       if (ins.getAttribute('data-ad-status') !== 'filled') giveUp()
     }, GIVE_UP_MS)
 
-    if (!requested.current) {
-      requested.current = true
+    if (!adScriptLoaded()) {
       const script = document.createElement('script')
       script.async = true
       script.crossOrigin = 'anonymous'
       script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(ADSENSE_CLIENT)}`
       script.onerror = giveUp
       document.head.append(script)
+    }
+    if (requested.current !== ins) {
+      requested.current = ins
       try {
         ;(window.adsbygoogle = window.adsbygoogle || []).push({})
       } catch (error) {
@@ -64,9 +65,9 @@ export function AdBanner({ disabled = false }: { disabled?: boolean }) {
       observer.disconnect()
       window.clearTimeout(timer)
     }
-  }, [disabled, adsOff])
+  }, [disabled])
 
-  if (!enabled || disabled || adsOff || removed) return null
+  if (!enabled || disabled || removed) return null
   return (
     <div className="ad-banner">
       <ins
