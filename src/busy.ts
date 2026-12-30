@@ -38,6 +38,9 @@ export function setBusy(key: string, value: boolean) {
   else if (busy.delete(key)) tryApply()
 }
 
+/** 入力や読み取りの途中か */
+export const isBusy = () => busy.size > 0
+
 /** 部品が、入力や読み取りの途中かどうかを伝える（画面から外れると、途中ではなくなる） */
 export function useBusy(key: string, value: boolean) {
   useEffect(() => {

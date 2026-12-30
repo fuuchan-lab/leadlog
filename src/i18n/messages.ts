@@ -54,7 +54,9 @@ export const ja = {
   'notice.driveApiOff': 'Google ドライブに接続できません（このアプリの Google Cloud のプロジェクトで Google Drive API が有効になっていません）。管理者に連絡してください。',
   'notice.dismissHint': 'タップすると閉じます',
   'notice.loggedIn': 'Googleアカウントでログインしました。リードは Google ドライブの「{folder}」フォルダーに保存され、同じアカウントの端末と共有されます。',
-  'notice.switched': 'アカウントを切り替えました。',
+  'notice.switched': 'アカウントを切り替えました。前のアカウントのデータは、この端末から消しました（Google ドライブには残っています）。',
+  'notice.switchCancelled': 'アカウントの切り替えをやめました。データはこの端末に残っています。前のアカウントでログインし直すと、未送信の分が同期されます。',
+  'account.confirmClear': '別のアカウントに切り替えると、前のアカウント（{email}）のデータをこの端末から消します。\n\nまだ Google ドライブに送っていないもの（リード {n}件、または設定の変更・入力の途中）は、消すと元に戻せません。\n\n消して切り替えますか？',
   'err.detail': '詳細',
 
   // 登録者名

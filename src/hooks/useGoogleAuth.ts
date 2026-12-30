@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isBusy } from '../busy.ts'
+import { clearLocalData } from '../clearLocalData.ts'
+import { compareOwner, loadOwner, OWNER_KEY, saveOwner, type DataOwner } from '../dataOwner.ts'
+import { countUnsynced } from '../db.ts'
 import { describeError, isNetworkError, needsUserGesture } from '../errors.ts'
 import type { Vars } from '../i18n/context.ts'
 import type { MessageKey } from '../i18n/messages.ts'
+import { useI18n } from '../i18n/useI18n.ts'
+import { isSettingsDirty } from '../settings.ts'
 import { clearSyncIndex } from '../sync.ts'
 import {
   clearToken,
@@ -62,7 +68,26 @@ function saveCachedAccount(account: DriveAccount | null) {
   }
 }
 
+/** 切り替えて読み込み直した後に、「切り替えました」を出すための印 */
+const SWITCHED_KEY = 'leadlog-switched'
+
+/** 端末のデータの持ち主。覚える前から使っている端末では、ログイン中のアカウントを持ち主とする */
+const currentOwner = () => loadOwner() ?? loadCachedAccount()
+
+/** ログアウト・切り替えの前に、端末に残るデータの持ち主を覚えておく */
+function rememberOwner(next?: DataOwner) {
+  const before = currentOwner()
+  try {
+    // メールアドレスを取れなかった時は、分かっているものを残す（次に切り替えた時に見分けるため）
+    if (next) saveOwner({ ...next, email: next.email ?? before?.email ?? null })
+    else if (before) saveOwner(before)
+  } catch {
+    // localStorage を使えない時は、ログインの状態も残らない
+  }
+}
+
 export function useGoogleAuth() {
+  const { t } = useI18n()
   const [account, setAccount] = useState<DriveAccount | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
@@ -104,7 +129,6 @@ export function useGoogleAuth() {
         const folderId = await ensureFolder()
         const info = await fetchUserInfo()
         if (mine !== generation.current) return false
-        setSession(true)
         // 名前などを取れなかった時（通信の失敗）は、同じアカウントなら前回のものを残す
         const before = loadCachedAccount()
         const same = before?.folderId === folderId ? before : null
@@ -114,7 +138,36 @@ export function useGoogleAuth() {
           avatarUrl: info.picture ?? same?.avatarUrl ?? null,
           folderId,
         }
+        // 別のアカウントに切り替えた時は、前のアカウントのデータをこの端末から消してから始める
+        const owner = compareOwner(currentOwner(), next)
+        if (owner !== 'same') {
+          const unsynced = await countUnsynced()
+          if (mine !== generation.current) return false
+          // 消すと失われるもの（未送信・入力の途中）がある時と、同じアカウントかどうか分からない時は、確かめる
+          const risky = owner === 'unknown' || unsynced > 0 || isSettingsDirty() || isBusy()
+          if (risky && !confirm(t('account.confirmClear', { n: unsynced, email: currentOwner()?.email ?? '-' }))) {
+            rememberOwner()
+            signOutDrive()
+            saveCachedAccount(null)
+            offlineRestored.current = false
+            setNeedsReauth(false)
+            setAccount(null)
+            say({ kind: 'error', key: 'notice.switchCancelled' })
+            return false
+          }
+          // 消し終わるまで、持ち主は前のアカウントのままにする（途中で閉じても、次のログインで消し直す）
+          await clearLocalData()
+          setSession(true)
+          saveCachedAccount(next)
+          saveOwner(next)
+          sessionStorage.setItem(SWITCHED_KEY, '1')
+          location.reload()
+          // 読み込み直すまで、この画面では何もしない
+          return await new Promise<boolean>(() => {})
+        }
+        setSession(true)
         saveCachedAccount(next)
+        rememberOwner(next)
         offlineRestored.current = false
         setNeedsReauth(false)
         setAccount(next)
@@ -158,7 +211,7 @@ export function useGoogleAuth() {
         else if (!hasSession()) clearToken()
       }
     },
-    [say],
+    [say, t],
   )
 
   useEffect(() => {
@@ -167,6 +220,23 @@ export function useGoogleAuth() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (isDriveConfigured() && hasSession()) void connect(null, true)
   }, [connect])
+
+  // 切り替えて読み込み直した後の知らせ。別のタブでアカウントを切り替えた時は、このタブも読み込み直す
+  // （前のアカウントの内容を持ったままだと、切り替え先に混ざってしまう）
+  useEffect(() => {
+    if (sessionStorage.getItem(SWITCHED_KEY)) {
+      sessionStorage.removeItem(SWITCHED_KEY)
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      say({ kind: 'ok', key: 'notice.switched' })
+    }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === OWNER_KEY && e.oldValue && e.newValue && compareOwner(JSON.parse(e.oldValue), JSON.parse(e.newValue)) !== 'same') {
+        location.reload()
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [say])
 
   // ネットが戻ったら、電波なしで開いた時のログイン状態を、本当のログイン（トークンの再取得）に切り替える
   useEffect(() => {
@@ -207,6 +277,7 @@ export function useGoogleAuth() {
     generation.current++
     setConnecting(false)
     setLoginHint(null)
+    rememberOwner()
     signOutDrive()
     clearSyncIndex()
     saveCachedAccount(null)
@@ -216,6 +287,7 @@ export function useGoogleAuth() {
   }, [])
 
   const switchAccount = useCallback(async () => {
+    rememberOwner()
     signOutDrive()
     clearSyncIndex()
     saveCachedAccount(null)

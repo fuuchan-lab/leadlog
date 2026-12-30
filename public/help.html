@@ -360,6 +360,11 @@
             リードのデータは、端末と、ログインした Google アカウントの Google ドライブにだけ保存されます。
             本アプリの開発者のサーバーはなく、開発者がデータを受け取ることはありません。
           </p>
+          <p>
+            別の Google アカウントに切り替えると、前のアカウントのデータ（リード・名刺画像・設定・API キー）は、この端末から消えます。
+            Google ドライブには残るので、前のアカウントでログインし直すと元どおり表示されます。
+            まだ送っていないリードなどがある時は、消す前に確認します。
+          </p>
           <h3>AI で読み取る時に外に出るもの</h3>
           <ul>
             <li>送るのは、<strong>読み取る名刺・バッジ1枚の補正後の画像だけ</strong>です（名刺の範囲に切り抜き、撮影場所などの位置情報は含みません）。</li>
@@ -505,6 +510,7 @@
         <section>
           <h2>7. Data and AI</h2>
           <ul>
+            <li>Switching to another Google account removes the previous account's data (leads, card images, settings, API key) from this device. It stays in that account's Google Drive. If anything has not been sent yet, you are asked first.</li>
             <li>With AI reading on, <strong>only the corrected image of the one card being read</strong> is sent, directly from your device to the API of the company that issued the key (Google, OpenAI or Anthropic) over HTTPS (cropped to the card, no location data). Saved leads, notes, staff names, device and Google account information are never sent.</li>
             <li>Handling follows each company's API terms and privacy policy. The OpenAI and Anthropic APIs, and the Gemini paid tier, do not use the content to train or improve their models. <strong>The Gemini free tier does use it to improve products, and people may see it.</strong></li>
             <li>While AI reading is set up, the web version shows <strong>no ads</strong>, so ad scripts cannot reach the key or scanned content. Only the last 4 characters of the key are shown.</li>

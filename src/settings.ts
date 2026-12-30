@@ -307,3 +307,9 @@ export function uniqueByLabel(list: Category[]): Category[] {
     return true
   })
 }
+
+/** 端末に保存した共通の設定を消す（別の Google アカウントに切り替えた時） */
+export function clearSettings() {
+  localStorage.removeItem(SETTINGS_KEY)
+  localStorage.removeItem(DIRTY_KEY)
+}

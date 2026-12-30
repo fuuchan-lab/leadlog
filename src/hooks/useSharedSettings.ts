@@ -39,6 +39,11 @@ function saveCurrentId(id: string) {
   }
 }
 
+/** 開いている展示会の記録を消す（別の Google アカウントに切り替えた時） */
+export function clearCurrentExhibition() {
+  localStorage.removeItem(CURRENT_KEY)
+}
+
 /** 変えた時の更新時刻。端末の時計が遅れていても、前の版より必ず新しくする（同期で元に戻らないように） */
 const laterThan = (previous = 0) => Math.max(Date.now(), previous + 1)
 

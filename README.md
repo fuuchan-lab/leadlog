@@ -17,7 +17,7 @@ CapLog・頭痛ログと同じ構成です（React + TypeScript + Vite、Google 
   キーの形で使う AI を見分ける（`src/aiKey.ts`）：Gemini（`AIza…`・`gemini-3.8-flash`・無料枠あり）、OpenAI（`sk-…`・`gpt-6.1-terra`）、Claude（`sk-ant-…`・`claude-opus-5-5`）。
   ChatGPT Plus などの月額プランは外部のアプリから使えないため、各社の API キーを使う。
   Gemini の無料枠では送った画像が Google の製品改善に使われるため、設定画面で注意を出し、業務では有料枠を案内する。
-  送るのは補正した名刺1枚の画像だけで、端末から各社の API へ直接送る。キーは全員共通の設定（`settings-<端末ID>.json`）で全端末に配る。別の Google アカウントに切り替えた時は、前のアカウントのキーを渡さない。
+  送るのは補正した名刺1枚の画像だけで、端末から各社の API へ直接送る。キーは全員共通の設定（`settings-<端末ID>.json`）で全端末に配る。別の Google アカウントに切り替えると、前のアカウントのデータ（リード・画像・設定・キー）を端末から消す（未送信があれば確認する。`src/dataOwner.ts`）。
   オフライン・キーの誤り・AI で読めない時は、端末の中の OCR に自動で切り替える。AI の設定がある間は広告を出さない（広告のスクリプトからキーや読み取り結果に触れられないように）。
 - **端末の中の OCR**：PaddleOCR（PP-OCRv5 mobile・ONNX Runtime Web）で、端末の中だけで読む（画像は外部に送らない。`src/scan/paddle.ts`・`paddleOcr.ts`）。
   計算は画面とは別のスレッド（Worker。`ocr.worker.ts`・`paddleClient.ts`）で行い、読み取り中も画面が固まらない。

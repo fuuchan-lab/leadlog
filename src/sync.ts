@@ -122,33 +122,12 @@ async function syncSettings(files: DriveFile[], folderId: string, index: Record<
   return changedLocal
 }
 
-const FOLDER_KEY = 'leadlog-sync-folder'
-
-/**
- * 前回と違うフォルダー（別の Google アカウント）と同期する時は、前のアカウントで共有していた AI の API キーを、
- * 新しいアカウントに書き出さないように消す（キーは課金につながるため。新しいアカウントに設定があれば、それを取り込む）
- */
-function dropAiKeyOnFolderChange(folderId: string, lang: 'ja' | 'en') {
-  try {
-    const last = localStorage.getItem(FOLDER_KEY)
-    if (last === folderId) return
-    if (last !== null) {
-      const settings = loadSettings(lang)
-      if (settings.aiKey !== '') saveSettings({ ...settings, aiKey: '', aiKeyUpdatedAt: 0 })
-    }
-    localStorage.setItem(FOLDER_KEY, folderId)
-  } catch {
-    // localStorage を使えない時は、設定も保存されていない
-  }
-}
-
 async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   const folderId = await ensureFolder()
   const files = await listFolderFiles(folderId)
   rememberPhotoFiles(files)
   const index = loadIndex()
   const deviceId = getDeviceId()
-  dropAiKeyOnFolderChange(folderId, lang)
   // 共有アカウントで使える端末の数（最大 MAX_DEVICES 台）を超える場合は、ここで止める（DeviceLimitError）
   await ensureRegistered(files, folderId, currentAuthor())
   let changedLocal = await syncSettings(files, folderId, index, lang)
@@ -223,6 +202,11 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
 
 let running: Promise<SyncResult> | null = null
 let rerun = false
+
+/** 実行中の同期があれば、終わる（失敗を含む）まで待つ */
+export async function waitForSync(): Promise<void> {
+  await running?.catch(() => {})
+}
 
 /**
  * 同期する。実行中に呼ばれた場合は、いまの同期の後にもう一度だけ実行する
