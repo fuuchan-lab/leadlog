@@ -6,7 +6,7 @@ Play Console にそのまま貼り付けて使います。
 - アプリ名（30文字まで）: リードログ
 - パッケージ名: net.doitmyself.leadlog.paid
 - カテゴリ: ビジネス
-- 連絡先メール: hirai.youandme@gmail.com
+- 連絡先メール: support@doitmyself.net
 - プライバシーポリシーのURL: https://leadlog.doitmyself.net/privacy.html
 - ウェブサイト: https://leadlog.doitmyself.net/
 
