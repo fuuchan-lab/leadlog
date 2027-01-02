@@ -128,6 +128,7 @@ export function useLeads() {
         ...edited,
         ...(target ? { exhibitionId: target.id, exhibition: target.name } : {}),
         ...photoPatch,
+        ...(photo && l.photoId ? { oldPhotoIds: [...(l.oldPhotoIds ?? []), l.photoId] } : {}),
         updatedAt: laterThan(l),
         updatedBy: currentAuthor(),
         synced: false,

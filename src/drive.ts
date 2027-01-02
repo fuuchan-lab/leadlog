@@ -383,6 +383,19 @@ export async function findFileId(folderId: string, name: string): Promise<string
   return data.files?.[0]?.id ?? null
 }
 
+/** ファイルをドライブのゴミ箱へ移す（30日以内なら、ドライブで元に戻せる）。すでに無ければ何もしない */
+export async function trashFile(fileId: string): Promise<void> {
+  try {
+    await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=id`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true }),
+    })
+  } catch (e) {
+    if (!(e instanceof Error && e.message.startsWith('drive-request-failed-404'))) throw e
+  }
+}
+
 export async function downloadText(fileId: string): Promise<string> {
   return (await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`)).text()
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { newExhibition } from './exhibitions.ts'
-import { LEAD_FILE_RE, mergeLead, ownLeads, parseLeadFile, parsePackageExhibition, serializeLeads, serializePackage } from './syncMerge.ts'
+import { LEAD_FILE_RE, mergeLead, ownLeads, parseLeadFile, parsePackageExhibition, purgedPhotoNames, serializeLeads, serializePackage } from './syncMerge.ts'
 import { EMPTY_FIELDS, type Lead } from './types.ts'
 
 const author = (deviceId: string, member = '') => ({ deviceId, member, device: 'Android · Chrome' })
@@ -85,4 +85,15 @@ test('控えのデータに展示会を入れ、読み込む時に取り出せ�
   // 以前のバージョンの控え（展示会の情報が無い）
   assert.equal(parsePackageExhibition(serializeLeads([])), null)
   assert.equal(parsePackageExhibition('壊れた'), null)
+})
+
+test('完全に削除したリードの画像（撮り直す前のものも）だけを、ドライブのゴミ箱へ移す', () => {
+  const all = [
+    lead('1', 10, 'aaaaaaaa', { deleted: true, photoId: 'p1', oldPhotoIds: ['p0'] }),
+    lead('2', 10, 'aaaaaaaa', { photoId: 'p2', oldPhotoIds: ['p9'] }),
+    lead('3', 10, 'aaaaaaaa', { trashedAt: 5, photoId: 'p3' }),
+    lead('4', 10, 'aaaaaaaa', { deleted: true, photoId: 'p2' }),
+    lead('5', 10, 'aaaaaaaa', { deleted: true }),
+  ]
+  assert.deepEqual([...purgedPhotoNames(all)].sort(), ['card-p0.jpg', 'card-p1.jpg'])
 })

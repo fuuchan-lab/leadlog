@@ -47,6 +47,8 @@ export interface Lead {
   staff: string
   /** 補正した名刺・バッジの画像。手入力の場合は null */
   photoId: string | null
+  /** 撮り直す前の画像の ID。完全に削除した時に、ドライブに残っている分も片付けるため */
+  oldPhotoIds?: string[]
   /** OCR で読み取った文字（あとで確認・修正するため残す） */
   ocrText: string
   /** 登録した展示会の ID（以前のバージョンのリードには無い） */

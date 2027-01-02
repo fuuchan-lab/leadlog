@@ -32,6 +32,17 @@ export function ownLeads(all: Lead[], deviceId: string): Lead[] {
   return all.filter((l) => l.updatedBy.deviceId === deviceId).sort((a, b) => a.createdAt - b.createdAt)
 }
 
+/**
+ * 完全に削除したリードの画像（撮り直す前のものを含む）のファイル名。ドライブのゴミ箱へ移してよいもの。
+ * ほかのリードが使っている画像は含めない。展示会ごと削除したリードは deleted ではないので、画像も残る
+ */
+export function purgedPhotoNames(all: Lead[]): Set<string> {
+  const names = new Set<string>()
+  for (const l of all) if (l.deleted) for (const id of [l.photoId, ...(l.oldPhotoIds ?? [])]) if (id) names.add(photoFileName(id))
+  for (const l of all) if (!l.deleted && l.photoId) names.delete(photoFileName(l.photoId))
+  return names
+}
+
 export function serializeLeads(leads: Lead[]): string {
   return JSON.stringify({ version: 1, leads: leads.map(toRemote) })
 }
