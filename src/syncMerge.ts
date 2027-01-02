@@ -43,6 +43,48 @@ export function purgedPhotoNames(all: Lead[]): Set<string> {
   return names
 }
 
+/**
+ * 完全に削除したリードから、氏名・連絡先・メモなどの中身を消す。ほかの端末に削除を伝えるための印（ID・時刻・端末）と、
+ * ドライブの画像を片付けるための画像の ID だけを残す。時刻は変えないので、どの端末で消しても同じ内容になる
+ */
+export function erasePurged<T extends RemoteLead>(l: T): T {
+  const erased: RemoteLead & { synced?: boolean } = {
+    ...emptyTextFields(),
+    id: l.id,
+    photoId: l.photoId ?? null,
+    ...(l.oldPhotoIds ? { oldPhotoIds: l.oldPhotoIds } : {}),
+    metAt: 0,
+    staff: '',
+    createdAt: l.createdAt,
+    createdBy: { ...l.createdBy, member: '' },
+    updatedAt: l.updatedAt,
+    updatedBy: { ...l.updatedBy, member: '' },
+    deleted: true,
+    ...('synced' in l ? { synced: l.synced as boolean } : {}),
+  }
+  return erased as T
+}
+
+/** 中身が残っている、完全に削除したリードか（以前の版で削除したもの） */
+export const hasPurgedContent = (l: RemoteLead) =>
+  !!l.deleted && !!(l.name || l.company || l.department || l.title || l.prefecture || l.city || l.phone || l.email || l.note ||
+    l.ocrText || l.staff || l.metAt || l.exhibition || l.nextSteps?.length || l.createdBy.member || l.updatedBy.member)
+
+/**
+ * 端末のファイルの中身から、完全に削除したリードの内容を消したもの。消すものが無ければ null。
+ * 削除の印は中身を空にし、別の端末で後から削除されたリードの古い内容は取り除く（印は、削除した端末のファイルにある）
+ */
+export function redactLeadFile(text: string, purged: Map<string, Lead>): string | null {
+  const leads = parseLeadFile(text)
+  const kept = leads.flatMap((l) => {
+    if (l.deleted) return [erasePurged(l)]
+    const mark = purged.get(l.id)
+    return mark && isNewer(mark, l) ? [] : [l]
+  })
+  if (kept.length === leads.length && !leads.some(hasPurgedContent)) return null
+  return JSON.stringify({ version: 1, leads: kept })
+}
+
 export function serializeLeads(leads: Lead[]): string {
   return JSON.stringify({ version: 1, leads: leads.map(toRemote) })
 }
@@ -96,6 +138,7 @@ function isNewer(a: RemoteLead, b: RemoteLead): boolean {
 /** 端末のリードとドライブのリードのうち、新しい方を返す。ドライブ側を採用する場合だけ値を返し、そうでなければ null */
 export function mergeLead(local: Lead | undefined, remote: RemoteLead): Lead | null {
   if (!local || isNewer(remote, local)) {
+    if (remote.deleted) return { ...erasePurged(remote), synced: true }
     return {
       ...emptyTextFields(),
       ...remote,

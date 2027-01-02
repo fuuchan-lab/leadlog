@@ -383,6 +383,12 @@ export async function findFileId(folderId: string, name: string): Promise<string
   return data.files?.[0]?.id ?? null
 }
 
+/** ファイルの更新時刻。ほかの端末が書き換えていないかを、書く直前に確かめるのに使う */
+export async function getModifiedTime(fileId: string): Promise<string> {
+  const res = await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=modifiedTime`)
+  return ((await res.json()) as { modifiedTime: string }).modifiedTime
+}
+
 /** ファイルをドライブのゴミ箱へ移す（30日以内なら、ドライブで元に戻せる）。すでに無ければ何もしない */
 export async function trashFile(fileId: string): Promise<void> {
   try {

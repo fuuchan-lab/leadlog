@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deletePhoto, deletePhotos, getAllLeads, modifyLeads, putLead, putLeads, putPhoto } from '../db.ts'
 import { currentAuthor } from '../device.ts'
 import { renameMemberInLead } from '../leadRename.ts'
+import { erasePurged } from '../syncMerge.ts'
 import type { Lead, LeadFields } from '../types.ts'
 
 /** ごみ箱に置いておく日数（過ぎると完全に削除する） */
@@ -165,11 +166,11 @@ export function useLeads() {
     [patchMany],
   )
 
-  /** 完全に削除する。記録は削除の印を付けて残し（同期で他の端末に伝えるため）、画像は消す */
+  /** 完全に削除する。中身と画像を消し、削除の印だけを残す（同期で他の端末に伝えるため） */
   const purge = useCallback(
     async (list: Lead[]) => {
       await deletePhotos(list.flatMap((l) => (l.photoId ? [l.photoId] : [])))
-      await patchMany(list, (l) => ({ ...l, deleted: true }))
+      await patchMany(list, (l) => erasePurged({ ...l, deleted: true }))
     },
     [patchMany],
   )
@@ -210,7 +211,7 @@ export function useLeads() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void patchMany(
       expired,
-      (l) => (isExpired(l) ? { ...l, deleted: true } : l),
+      (l) => (isExpired(l) ? erasePurged({ ...l, deleted: true }) : l),
       (l) => (isExpired(l) ? l.updatedAt + 1 : l.updatedAt),
     )
       .then(() => deletePhotos(expired.flatMap((l) => (l.photoId ? [l.photoId] : []))))

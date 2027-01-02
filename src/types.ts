@@ -63,7 +63,7 @@ export interface Lead {
   updatedBy: Author
   /** ごみ箱に入れた日時（epoch ms）。ごみ箱のリードは一覧・集計・Excel に出さず、元に戻せる */
   trashedAt?: number
-  /** 完全に削除した。他の端末へ削除を伝えるため、記録自体は残す */
+  /** 完全に削除した。他の端末へ削除を伝えるため、中身を消した印だけを残す（syncMerge.ts の erasePurged） */
   deleted?: boolean
   /** Google ドライブへ保存済みか（端末ごとの状態） */
   synced: boolean

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { newExhibition } from './exhibitions.ts'
-import { LEAD_FILE_RE, mergeLead, ownLeads, parseLeadFile, parsePackageExhibition, purgedPhotoNames, serializeLeads, serializePackage } from './syncMerge.ts'
+import { erasePurged, hasPurgedContent, LEAD_FILE_RE, mergeLead, ownLeads, parseLeadFile, parsePackageExhibition, purgedPhotoNames, redactLeadFile, serializeLeads, serializePackage } from './syncMerge.ts'
 import { EMPTY_FIELDS, type Lead } from './types.ts'
 
 const author = (deviceId: string, member = '') => ({ deviceId, member, device: 'Android · Chrome' })
@@ -96,4 +96,32 @@ test('完全に削除したリードの画像（撮り直す前のものも）�
     lead('5', 10, 'aaaaaaaa', { deleted: true }),
   ]
   assert.deepEqual([...purgedPhotoNames(all)].sort(), ['card-p0.jpg', 'card-p1.jpg'])
+})
+
+test('完全に削除したリードは、中身を消して、削除の印と画像の ID だけを残す', () => {
+  const l = lead('1', 10, 'bbbbbbbb', { deleted: true, name: '山田', phone: '03', note: 'メモ', interests: ['x'], ocrText: 'OCR', staff: '田中', metAt: 5, trashedAt: 3, photoId: 'p1', oldPhotoIds: ['p0'] })
+  assert.ok(hasPurgedContent(l))
+  const e = erasePurged(l)
+  assert.ok(!hasPurgedContent(e))
+  assert.ok(!/山田|03|メモ|OCR|田中|Expo/.test(JSON.stringify(e)))
+  assert.deepEqual([e.id, e.deleted, e.photoId, e.oldPhotoIds, e.updatedAt, e.updatedBy.deviceId, e.synced], ['1', true, 'p1', ['p0'], 10, 'bbbbbbbb', false])
+  // 書いて読み戻しても有効で、古い内容より優先される
+  const [back] = parseLeadFile(serializeLeads([e]))
+  assert.equal(mergeLead(lead('1', 9, 'aaaaaaaa', { name: '山田' }), back)?.deleted, true)
+  assert.equal(mergeLead(lead('1', 11, 'aaaaaaaa', { name: '山田' }), back), null)
+  // 以前の版が書いた、中身入りの印を取り込む時も、中身は持ち込まない
+  assert.ok(!hasPurgedContent(mergeLead(undefined, l)!))
+})
+
+test('使っていない端末のファイルから、完全に削除したリードの内容だけを消す', () => {
+  const file = serializeLeads([
+    lead('1', 10, 'bbbbbbbb', { name: '古い内容' }),
+    lead('2', 10, 'bbbbbbbb', { name: '残す' }),
+    lead('3', 10, 'bbbbbbbb', { name: '印の中身', deleted: true }),
+    lead('4', 30, 'bbbbbbbb', { name: '後から戻した' }),
+  ])
+  const purged = new Map([lead('1', 20, 'aaaaaaaa', { deleted: true }), lead('4', 20, 'aaaaaaaa', { deleted: true })].map((l) => [l.id, l]))
+  const out = redactLeadFile(file, purged)!
+  assert.deepEqual(parseLeadFile(out).map((l) => [l.id, l.name, !!l.deleted]), [['2', '残す', false], ['3', '', true], ['4', '後から戻した', false]])
+  assert.equal(redactLeadFile(out, purged), null)
 })

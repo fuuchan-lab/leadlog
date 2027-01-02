@@ -11,12 +11,12 @@
  *
  * 他の端末の画像は、一覧で表示する時に必要な分だけ取りに行く（展示会場の回線に負担をかけないため）。
  */
-import { deletePhotos, getAllLeads, getPhoto, getPhotoInfo, getUnsyncedPhotoIds, markLeadsSynced, markPhotoSynced, mergeRemoteLeads } from './db.ts'
+import { deletePhotos, getAllLeads, getPhoto, getPhotoInfo, getUnsyncedPhotoIds, markLeadsSynced, markPhotoSynced, mergeRemoteLeads, modifyLeads } from './db.ts'
 import { currentAuthor, getDeviceId } from './device.ts'
 import { mapLimit } from './mapLimit.ts'
 import { rememberPhotoFiles } from './photos.ts'
-import { ensureRegistered } from './devices.ts'
-import { downloadText, ensureFolder, listFolderFiles, trashFile, uploadFile, type DriveFile } from './drive.ts'
+import { DEVICE_FILE_RE, ensureRegistered } from './devices.ts'
+import { downloadText, ensureFolder, getModifiedTime, listFolderFiles, trashFile, uploadFile, type DriveFile } from './drive.ts'
 import {
   isSettingsDirty,
   loadSettings,
@@ -29,7 +29,20 @@ import {
   type SharedSettings,
 } from './settings.ts'
 import { loadIndex, saveIndex } from './syncIndex.ts'
-import { LEAD_FILE_RE, leadFileName, mergeLead, ownLeads, parseLeadFile, photoFileName, purgedPhotoNames, serializeLeads } from './syncMerge.ts'
+import {
+  erasePurged,
+  hasPurgedContent,
+  LEAD_FILE_RE,
+  leadFileName,
+  mergeLead,
+  ownLeads,
+  parseLeadFile,
+  photoFileName,
+  purgedPhotoNames,
+  redactLeadFile,
+  serializeLeads,
+} from './syncMerge.ts'
+import type { Lead } from './types.ts'
 
 export interface SyncResult {
   /** ドライブの内容を端末に取り込んだ（画面の更新が必要） */
@@ -95,6 +108,38 @@ async function syncSettings(files: DriveFile[], folderId: string, index: Record<
   return changedLocal
 }
 
+/** これより長く書き込みのない端末のファイルは、使われていないものとして、ほかの端末が片付ける */
+const IDLE_MS = 30 * 86_400_000
+
+/**
+ * もう使っていない端末（登録を解除した・30日以上書き込みがない）のファイルから、完全に削除したリードの内容を消す。
+ * 使っている端末のファイルは、その端末が次の同期で自分で書き直す（同時に書いて、消し合わないため）
+ */
+async function redactIdleFiles(leadFiles: DriveFile[], files: DriveFile[], all: Lead[], folderId: string, index: Record<string, string>, doneMark: (f: { modifiedTime: string }) => string) {
+  const purged = new Map(all.filter((l) => l.deleted).map((l) => [l.id, l]))
+  const registered = new Set(files.map((f) => DEVICE_FILE_RE.exec(f.name)?.[1]))
+  for (const f of leadFiles) {
+    const owner = LEAD_FILE_RE.exec(f.name)![1]
+    if (owner === getDeviceId() || index[`purged:${f.id}`] === doneMark(f)) continue
+    if (registered.has(owner) && Date.now() - Date.parse(f.modifiedTime) < IDLE_MS) continue
+    try {
+      const text = redactLeadFile(await downloadText(f.id), purged)
+      let saved: { modifiedTime: string } = f
+      if (text !== null) {
+        // 読んだ後に、その端末が書き込んでいたら触らない（次の同期で見直す）
+        if ((await getModifiedTime(f.id)) !== f.modifiedTime) continue
+        saved = await uploadFile({ id: f.id, name: f.name, mimeType: 'application/json', blob: new Blob([text], { type: 'application/json' }), parentId: folderId })
+        index[f.id] = saved.modifiedTime
+      }
+      index[`purged:${f.id}`] = doneMark(saved)
+    } catch (e) {
+      // 失敗しても、リードの同期は成功とする（次の同期でやり直す）
+      console.error('[purge-file]', f.name, e)
+    }
+  }
+  saveIndex(index)
+}
+
 async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   const folderId = await ensureFolder()
   const files = await listFolderFiles(folderId)
@@ -152,9 +197,16 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   saveIndex(index)
 
   // 3. この端末で登録・編集・削除したリードがあれば、この端末のファイルを書き直す
+  // 以前の版で完全に削除したリードは、中身が残っているので消す
+  await modifyLeads((await getAllLeads()).filter(hasPurgedContent), (l) => (l.deleted ? erasePurged(l) : l))
   const all = await getAllLeads()
   const pending = all.filter((l) => !l.synced)
-  if (pending.length > 0) {
+  const ownFile = leadFiles.find((f) => f.name === leadFileName(deviceId))
+  // 削除の印が増えたら、この端末のファイルに残っている古い内容を消すために書き直す。「purged:」の控えは、どこまで片付けたか
+  const purgedCount = all.filter((l) => l.deleted).length
+  const doneMark = (f: { modifiedTime: string }) => `${purgedCount}@${f.modifiedTime}`
+  const needsRedact = !unreadable && purgedCount > 0 && !!ownFile && index[`purged:${ownFile.id}`] !== doneMark(ownFile)
+  if (pending.length > 0 || needsRedact) {
     // 同期の途中で撮り直した画像も、リードより先に上げる（ほかの端末で画像が見つからない間を作らない）
     await uploadPhotos()
     // しばらく開いていなかった端末が、ごみ箱の期限切れで画像を片付けた後に、この端末で「元に戻す」をしたことが届く場合。
@@ -166,22 +218,24 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
       await uploadFile({ name: photoFileName(l.photoId), mimeType: 'image/jpeg', blob: photo.blob, parentId: folderId })
       photoNames.add(photoFileName(l.photoId))
     })
-    const name = leadFileName(deviceId)
-    const existing = leadFiles.find((f) => f.name === name)
     const up = await uploadFile({
-      id: existing?.id,
-      name,
+      id: ownFile?.id,
+      name: leadFileName(deviceId),
       mimeType: 'application/json',
       blob: new Blob([serializeLeads(ownLeads(all, deviceId))], { type: 'application/json' }),
       parentId: folderId,
     })
     index[up.id] = up.modifiedTime
+    if (purgedCount > 0) index[`purged:${up.id}`] = doneMark(up)
     saveIndex(index)
     await markLeadsSynced(pending.map((l) => ({ id: l.id, updatedAt: l.updatedAt })))
     uploaded = pending.length
   }
 
-  // 4. 完全に削除したリードの画像を、ドライブのゴミ箱へ移す（削除の印を送り終えてから）。
+  // 4. 使わなくなった端末のファイルからも、完全に削除したリードの内容を消す
+  if (!unreadable && purgedCount > 0) await redactIdleFiles(leadFiles, files, all, folderId, index, doneMark)
+
+  // 5. 完全に削除したリードの画像を、ドライブのゴミ箱へ移す（削除の印を送り終えてから）。
   // 読めないファイルがあった時は、そこで使われている画像かもしれないので、次の同期に回す
   const isPurged = (names: Set<string>) => files.filter((f) => names.has(f.name))
   if (!unreadable && isPurged(purgedPhotoNames(all)).length > 0) {
