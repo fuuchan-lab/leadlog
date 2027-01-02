@@ -43,6 +43,18 @@ function getWorker(): Promise<Worker> {
   return workerPromise
 }
 
+/** 使い終わってからこの時間がたったら tesseract.js の Worker を終わらせ、メモリを返す（次は保存したデータから準備し直す） */
+const IDLE_MS = 3 * 60_000
+let idleTimer: ReturnType<typeof setTimeout> | undefined
+
+function stopWhenIdle() {
+  clearTimeout(idleTimer)
+  idleTimer = setTimeout(() => {
+    void workerPromise?.then((w) => w.terminate()).catch(() => {})
+    workerPromise = null
+  }, IDLE_MS)
+}
+
 /** PaddleOCR の準備ができているか */
 let paddleReady = false
 
@@ -67,6 +79,7 @@ export async function prepareOcr(onProgress?: Listener): Promise<void> {
     await getWorker()
   } finally {
     listener = null
+    stopWhenIdle()
   }
 }
 
@@ -76,6 +89,7 @@ export interface OcrResult {
 }
 
 export async function recognize(image: HTMLCanvasElement, onProgress?: Listener, sparse = false): Promise<OcrResult> {
+  clearTimeout(idleTimer)
   listener = onProgress ?? null
   const worker = await getWorker()
   try {
@@ -100,6 +114,7 @@ export async function recognize(image: HTMLCanvasElement, onProgress?: Listener,
   } finally {
     if (sparse && psm) await worker.setParameters({ tessedit_pageseg_mode: psm.column as never })
     listener = null
+    stopWhenIdle()
   }
 }
 

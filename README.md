@@ -21,6 +21,7 @@ CapLog・頭痛ログと同じ構成です（React + TypeScript + Vite、Google 
   オフライン・キーの誤り・AI で読めない時は、端末の中の OCR に自動で切り替える。AI の設定がある間は広告を出さない（広告のスクリプトからキーや読み取り結果に触れられないように）。
 - **端末の中の OCR**：PaddleOCR（PP-OCRv5 mobile・ONNX Runtime Web）で、端末の中だけで読む（画像は外部に送らない。`src/scan/paddle.ts`・`paddleOcr.ts`）。
   計算は画面とは別のスレッド（Worker。`ocr.worker.ts`・`paddleClient.ts`）で行い、読み取り中も画面が固まらない。
+  3分読み取りがなければ Worker を終わらせ、モデルの使っていたメモリを返す（次は端末に保存したモデルから準備し直す）。
   文字の場所を探す計算は、WebGPU が使えてメモリが 4GB 以上の端末では GPU も試す（`paddleGpu.ts`）。最初の1枚の後に CPU と比べ、
   結果が同じで 1.5 倍以上速い時だけ使い、失敗したら CPU に戻す。
   筆文字・明朝体・字の間を空けた氏名にも強い。モデル（`public/ocr/`・約21MB）と wasm はこのサイトから配り、初回に端末へ保存する。

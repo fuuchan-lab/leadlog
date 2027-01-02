@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n/useI18n.ts'
 import { loadLeadPhoto, onPhotoAvailable, reloadLeadPhoto } from '../photos.ts'
+import { loadThumb } from '../thumbs.ts'
 
 interface Props {
   id: string
@@ -8,12 +9,14 @@ interface Props {
   /** 画像が無い時に、理由の文言を出すか（ポップアップの大きい表示で使う） */
   explain?: boolean
   onClick?: () => void
+  /** 一覧用に、小さく縮めた画像を使う */
+  small?: boolean
   /** 画像の説明（読み上げ用）。省略時は「読み取った画像」 */
   alt?: string
 }
 
 /** 保存した画像（名刺・バッジの補正後の画像、展示会ロゴ）。className で表示の大きさを切り替える */
-export function LeadPhoto({ id, className, explain = false, onClick, alt }: Props) {
+export function LeadPhoto({ id, className, explain = false, onClick, small = false, alt }: Props) {
   const { t } = useI18n()
   const [state, setState] = useState<{ id: string; url: string | null; done: boolean }>({ id, url: null, done: false })
   /** 表示に失敗して、ドライブから取り直したか（1回だけ） */
@@ -37,7 +40,7 @@ export function LeadPhoto({ id, className, explain = false, onClick, alt }: Prop
     shownId.current = id
     let stopWaiting: (() => void) | undefined
     const load = () =>
-      void loadLeadPhoto(id).then((blob) => {
+      void (small ? loadThumb : loadLeadPhoto)(id).then((blob) => {
         if (cancelled) return
         show(blob)
         // 取れなかった時は、次の同期の後にもう一度試す
@@ -52,7 +55,7 @@ export function LeadPhoto({ id, className, explain = false, onClick, alt }: Prop
       if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
       objectUrl.current = null
     }
-  }, [id, show])
+  }, [id, show, small])
 
   /**
    * 画像を表示できなかった（端末に保存した画像が読めなくなっていた等）。「?」の印を出したままにせず、

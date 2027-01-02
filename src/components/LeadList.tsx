@@ -399,7 +399,7 @@ export const LeadList = memo(function LeadList({
                       {!l.synced && <span className="tag tag-muted">{t('list.unsynced')}</span>}
                     </span>
                   </button>
-                  {showPhotos && l.photoId && <LeadPhoto id={l.photoId} className="thumb" onClick={() => setPopup(l)} />}
+                  {showPhotos && l.photoId && <LeadPhoto id={l.photoId} className="thumb" small onClick={() => setPopup(l)} />}
                 </div>
               )}
               {!isEditing && l.note && <p className="sticky-note">{l.note}</p>}

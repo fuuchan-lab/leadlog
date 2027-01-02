@@ -45,7 +45,15 @@ type Listener = (p: OcrProgress) => void
 /** Worker そのものが動かなかった（読み取りの失敗とは分けて、同じスレッドでやり直す） */
 class WorkerBrokenError extends Error {}
 
+/**
+ * 最後に読んでからこの時間がたったら Worker を終わらせ、モデルと実行用の部品（GPU の分も）が使っていたメモリを返す。
+ * 次に読む時は、端末に保存したモデルから準備し直す（範囲を合わせている間に済む）。
+ * GPU を試す時間（paddleGpu.ts。長くて2分）より長くすること
+ */
+const IDLE_MS = 3 * 60_000
+
 let worker: Worker | null = null
+let idleTimer: ReturnType<typeof setTimeout> | undefined
 let broken = typeof Worker === 'undefined'
 let lastId = 0
 const waiting = new Map<number, { resolve: (r: Result) => void; reject: (e: Error) => void; onProgress?: Listener }>()
@@ -111,6 +119,16 @@ function getWorker(): Worker {
   return (worker = w)
 }
 
+/** しばらく読み取りの依頼がなければ、Worker を終わらせる */
+function stopWhenIdle() {
+  clearTimeout(idleTimer)
+  if (waiting.size > 0) return
+  idleTimer = setTimeout(() => {
+    worker?.terminate()
+    worker = null
+  }, IDLE_MS)
+}
+
 async function runHere(job: Job, onProgress?: Listener): Promise<Result> {
   const [{ loadPaddle }, { detect, findRotation, readLines }] = await Promise.all([import('./paddleOcr.ts'), import('./paddle.ts')])
   const engine = await loadPaddle((progress) => onProgress?.({ phase: 'loading', progress }))
@@ -128,6 +146,7 @@ async function runHere(job: Job, onProgress?: Listener): Promise<Result> {
 
 async function run(job: Job, onProgress?: Listener): Promise<Result> {
   if (!broken) {
+    clearTimeout(idleTimer)
     try {
       return await new Promise<Result>((resolve, reject) => {
         const w = getWorker()
@@ -138,6 +157,8 @@ async function run(job: Job, onProgress?: Listener): Promise<Result> {
       })
     } catch (e) {
       if (!(e instanceof WorkerBrokenError)) throw e
+    } finally {
+      stopWhenIdle()
     }
   }
   return runHere(job, onProgress)
