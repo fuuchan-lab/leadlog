@@ -8,7 +8,7 @@ import type { Vars } from '../i18n/context.ts'
 import type { MessageKey } from '../i18n/messages.ts'
 import { useI18n } from '../i18n/useI18n.ts'
 import { isSettingsDirty } from '../settings.ts'
-import { clearSyncIndex } from '../sync.ts'
+import { clearSyncIndex } from '../syncIndex.ts'
 import {
   clearToken,
   driveConfig,

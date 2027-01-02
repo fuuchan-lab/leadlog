@@ -11,7 +11,7 @@
  *
  * 他の端末の画像は、一覧で表示する時に必要な分だけ取りに行く（展示会場の回線に負担をかけないため）。
  */
-import { deletePhotos, getAllLeads, getPhotoInfo, getUnsyncedPhotos, markLeadsSynced, markPhotoSynced, mergeRemoteLeads } from './db.ts'
+import { deletePhotos, getAllLeads, getPhoto, getPhotoInfo, getUnsyncedPhotoIds, markLeadsSynced, markPhotoSynced, mergeRemoteLeads } from './db.ts'
 import { currentAuthor, getDeviceId } from './device.ts'
 import { mapLimit } from './mapLimit.ts'
 import { rememberPhotoFiles } from './photos.ts'
@@ -28,6 +28,7 @@ import {
   setSettingsDirty,
   type SharedSettings,
 } from './settings.ts'
+import { loadIndex, saveIndex } from './syncIndex.ts'
 import { LEAD_FILE_RE, leadFileName, mergeLead, ownLeads, parseLeadFile, photoFileName, serializeLeads } from './syncMerge.ts'
 
 export interface SyncResult {
@@ -36,36 +37,10 @@ export interface SyncResult {
   uploaded: number
 }
 
-const INDEX_KEY = 'leadlog-drive-index'
 /** 以前の版が全員で1つに書いていた設定のファイル。今は読むだけ（古い版の端末の変更も取りこぼさないため） */
 const LEGACY_SETTINGS_FILE = 'settings.json'
 const SETTINGS_FILE_RE = /^settings-([a-z0-9]{8})\.json$/
 const settingsFileName = (deviceId: string) => `settings-${deviceId}.json`
-
-/** ドライブのファイルID → 前回取り込んだ時の更新時刻 */
-function loadIndex(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(INDEX_KEY) ?? '{}') as Record<string, string>
-  } catch {
-    return {}
-  }
-}
-
-function saveIndex(index: Record<string, string>) {
-  try {
-    localStorage.setItem(INDEX_KEY, JSON.stringify(index))
-  } catch {
-    // 保存できなければ次回は全ファイルを取り込み直すだけ
-  }
-}
-
-export function clearSyncIndex() {
-  try {
-    localStorage.removeItem(INDEX_KEY)
-  } catch {
-    // 無視
-  }
-}
 
 /**
  * 共通の設定。ほかの端末のファイル（と以前の settings.json）が変わっていれば取り込んで合わせ、
@@ -77,48 +52,46 @@ async function syncSettings(files: DriveFile[], folderId: string, index: Record<
   const own = files.find((f) => f.name === ownName)
   const others = files.filter((f) => f.name !== ownName && (f.name === LEGACY_SETTINGS_FILE || SETTINGS_FILE_RE.test(f.name)))
   const wasDirty = isSettingsDirty()
-  setSettingsDirty(false) // 同期中にこの端末で変更された分を取りこぼさないよう、先に外しておく
   let changedLocal = false
-  try {
-    let remote: SharedSettings | null = null
-    const read: DriveFile[] = []
-    for (const f of others) {
-      if (index[f.id] === f.modifiedTime) continue
-      const base = remote ?? loadSettings(lang)
-      try {
-        remote = mergeSettings(base, parseSettings(await downloadText(f.id), base))
-      } catch (e) {
-        // 読めないファイル（壊れている等）は飛ばし、ほかのファイルの同期は続ける（次の同期で読み直す）
-        if (!(e instanceof SyntaxError) && !(e instanceof Error && e.message === 'invalid-settings')) throw e
-        console.error('[sync] skip unreadable file', f.name, e)
-        continue
-      }
-      read.push(f)
+  let remote: SharedSettings | null = null
+  const read: DriveFile[] = []
+  for (const f of others) {
+    if (index[f.id] === f.modifiedTime) continue
+    const base = remote ?? loadSettings(lang)
+    try {
+      remote = mergeSettings(base, parseSettings(await downloadText(f.id), base))
+    } catch (e) {
+      // 読めないファイル（壊れている等）は飛ばし、ほかのファイルの同期は続ける（次の同期で読み直す）
+      if (!(e instanceof SyntaxError) && !(e instanceof Error && e.message === 'invalid-settings')) throw e
+      console.error('[sync] skip unreadable file', f.name, e)
+      continue
     }
-    // ダウンロードしている間に、この端末で設定を変えたかもしれないので、保存する直前の最新の設定と合わせる
-    const local = loadSettings(lang)
-    const merged = remote ? mergeSettings(local, remote) : local
-    if (!sameSettings(merged, local)) {
-      saveSettings(merged)
-      changedLocal = true
-    }
-    // 取り込み終わってから印を付ける（途中で失敗したら、次の同期で読み直す）
-    for (const f of read) index[f.id] = f.modifiedTime
-    if (!own || wasDirty) {
-      const up = await uploadFile({
-        id: own?.id,
-        name: ownName,
-        mimeType: 'application/json',
-        blob: new Blob([serializeSettings(merged)], { type: 'application/json' }),
-        parentId: folderId,
-      })
-      index[up.id] = up.modifiedTime
-    }
-    saveIndex(index)
-  } catch (e) {
-    if (wasDirty) setSettingsDirty(true) // 送れなかった変更は、次の同期でもう一度送る
-    throw e
+    read.push(f)
   }
+  // ダウンロードしている間に、この端末で設定を変えたかもしれないので、保存する直前の最新の設定と合わせる
+  const local = loadSettings(lang)
+  const merged = remote ? mergeSettings(local, remote) : local
+  if (!sameSettings(merged, local)) {
+    saveSettings(merged)
+    changedLocal = true
+  }
+  // 取り込み終わってから印を付ける（途中で失敗したら、次の同期で読み直す）
+  for (const f of read) index[f.id] = f.modifiedTime
+  if (!own || wasDirty) {
+    const sent = loadSettings(lang)
+    const up = await uploadFile({
+      id: own?.id,
+      name: ownName,
+      mimeType: 'application/json',
+      blob: new Blob([serializeSettings(merged)], { type: 'application/json' }),
+      parentId: folderId,
+    })
+    index[up.id] = up.modifiedTime
+    // 送り終えてから「未送信」の印を外す（途中でアプリを閉じても、次の同期で送り直す）。
+    // 送っている間にこの端末で変えた分があれば、印を残す
+    if (sameSettings(loadSettings(lang), sent)) setSettingsDirty(false)
+  }
+  saveIndex(index)
   return changedLocal
 }
 
@@ -136,14 +109,16 @@ async function doSync(lang: 'ja' | 'en'): Promise<SyncResult> {
   // 1. 未アップロードの画像（リードより先に上げる。失敗したらリードも未同期のまま残る）
   const photoNames = new Set(files.filter((f) => f.name.startsWith('card-')).map((f) => f.name))
   const uploadPhotos = async () => {
-    for (const photo of await getUnsyncedPhotos()) {
-      const name = photoFileName(photo.id)
+    await mapLimit(await getUnsyncedPhotoIds(), 4, async (id) => {
+      const photo = await getPhoto(id)
+      if (!photo) return
+      const name = photoFileName(id)
       if (!photoNames.has(name)) {
         await uploadFile({ name, mimeType: 'image/jpeg', blob: photo.blob, parentId: folderId })
         photoNames.add(name)
       }
-      await markPhotoSynced(photo.id)
-    }
+      await markPhotoSynced(id)
+    })
   }
   await uploadPhotos()
 

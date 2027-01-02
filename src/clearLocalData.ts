@@ -2,7 +2,8 @@
 import { clearAll } from './db.ts'
 import { clearCurrentExhibition } from './hooks/useSharedSettings.ts'
 import { clearSettings } from './settings.ts'
-import { clearSyncIndex, waitForSync } from './sync.ts'
+import { waitForSync } from './sync.ts'
+import { clearSyncIndex } from './syncIndex.ts'
 
 /** 途中の同期が終わるのを待つ時間の上限 */
 const SYNC_WAIT_MS = 10_000

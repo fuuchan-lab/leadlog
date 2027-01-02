@@ -178,8 +178,31 @@ export function ensureFreshToken(marginMs = 120_000): Promise<void> {
 
 let refreshing: Promise<string> | null = null
 
-async function driveFetch(url: string, init: RequestInit = {}, allowRetry = true): Promise<Response> {
-  const res = await fetch(url, {
+/** 1回の通信を待つ時間の上限。大きいファイルを送る時は、遅い回線（20KB/秒）でも送れるように延ばす */
+const REQUEST_TIMEOUT_MS = 90_000
+const SLOWEST_BYTES_PER_MS = 20
+
+/**
+ * 時間の上限付きの fetch（中身を受け取り終えるまでを含む）。電波が弱くて返事が来ないままになると、
+ * 同期が終わらず、その後の同期も「今すぐ同期」も始まらなくなるため、あきらめて通信の失敗として扱う
+ */
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const size = init.body instanceof Blob ? init.body.size : 0
+  const abort = new AbortController()
+  const timeout = new TypeError('drive-request-timeout')
+  setTimeout(() => abort.abort(timeout), REQUEST_TIMEOUT_MS + size / SLOWEST_BYTES_PER_MS)
+  try {
+    return await fetch(url, { ...init, signal: abort.signal })
+  } catch (e) {
+    throw abort.signal.aborted ? timeout : e
+  }
+}
+
+/** 続けて送りすぎた時（1秒に数件まで）の、やり直しの回数 */
+const RATE_LIMIT_RETRIES = 5
+
+async function driveFetch(url: string, init: RequestInit = {}, allowRetry = true, attempt = 0): Promise<Response> {
+  const res = await fetchWithTimeout(url, {
     ...init,
     headers: { ...(init.headers ?? {}), Authorization: `Bearer ${accessToken}` },
   })
@@ -187,9 +210,17 @@ async function driveFetch(url: string, init: RequestInit = {}, allowRetry = true
     // 同時に何件も失敗しても、取り直しは1回だけにする
     refreshing ??= getAccessToken(false).finally(() => (refreshing = null))
     await refreshing
-    return driveFetch(url, init, false)
+    return driveFetch(url, init, false, attempt)
   }
-  if (!res.ok) throw new Error(`drive-request-failed-${res.status}${await errorReason(res)}`)
+  if (!res.ok) {
+    const reason = await errorReason(res)
+    // 画像をたくさん送る時は、ドライブの回数の制限にかかることがある。断られただけで何も書かれていないので、間を空けて送り直す
+    if (attempt < RATE_LIMIT_RETRIES && (res.status === 429 || (res.status === 403 && /rateLimitExceeded/i.test(reason)))) {
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt + Math.random() * 1000))
+      return driveFetch(url, init, allowRetry, attempt + 1)
+    }
+    throw new Error(`drive-request-failed-${res.status}${reason}`)
+  }
   return res
 }
 

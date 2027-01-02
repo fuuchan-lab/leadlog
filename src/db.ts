@@ -1,4 +1,5 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { clearSyncIndex } from './syncIndex.ts'
 import type { RemoteLead } from './syncMerge.ts'
 import type { Lead, PhotoRecord } from './types.ts'
 
@@ -72,6 +73,9 @@ function getDB() {
         const leads = db.createObjectStore('leads', { keyPath: 'id' })
         leads.createIndex('by-created', 'createdAt')
         db.createObjectStore('photos', { keyPath: 'id' })
+        // ブラウザが壊れた保存領域を作り直した時など。「取り込み済み」の控えだけが残っていると、ドライブのリードを
+        // 取り込まないまま、この端末のファイルを少ない内容で上書きしてしまうので、控えも消して取り込み直す
+        clearSyncIndex()
       }
       // 版 2: 未同期の画像の索引。すでにある画像のうち、まだ上げていないものに印を付ける
       if (oldVersion < 2) {
@@ -177,16 +181,10 @@ export async function getPhotoInfo(id: string): Promise<{ synced: boolean } | un
   return stored ? { synced: stored.synced } : undefined
 }
 
-export async function getUnsyncedPhotos(): Promise<PhotoRecord[]> {
+/** まだドライブに上げていない画像の ID。電波のない所でたくさん登録した後・控えを読み込んだ後は数百枚になるので、中身は1枚ずつ読む */
+export async function getUnsyncedPhotoIds(): Promise<string[]> {
   const db = await getDB()
-  // 未同期の印が付いた画像だけを読む（同期済みの画像のバイト列は読まない）
-  const unsynced = await db.getAllFromIndex('photos', 'by-pending')
-  const result: PhotoRecord[] = []
-  for (const p of unsynced) {
-    const photo = await fromStored(p)
-    if (photo) result.push(photo)
-  }
-  return result
+  return db.getAllKeysFromIndex('photos', 'by-pending')
 }
 
 export async function markPhotoSynced(id: string) {
