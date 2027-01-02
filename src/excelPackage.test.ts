@@ -40,6 +40,27 @@ test('書き出したブックから、非表示シートの JSON と、図の�
   assert.deepEqual(pkg.photos.get('lead-1'), png)
 })
 
+test('仮の画像で作ったブックの画像を、本当の画像に入れ替える', async () => {
+  const image = (id: string, column: number) => ({
+    content: new Blob([`card-${id}`]),
+    contentType: 'image/png',
+    width: 5,
+    height: 5,
+    dpi: 96,
+    anchor: { row: 1, column },
+    title: id,
+  })
+  const book = await writeExcelFile([{ data: [[{ value: '' }, { value: '' }]], sheet: '名刺画像', images: [image('1', 1), image('2', 2)] }]).toBlob()
+  const other = new Uint8Array([1, 2, 3])
+  const images = new Map([
+    ['card-1', new Blob([png])],
+    ['card-2', new Blob([other])],
+  ])
+  const pkg = readExcelPackage(await readZip(await patchWorkbook(book, { images })))
+  assert.deepEqual(pkg.photos.get('1'), png)
+  assert.deepEqual(pkg.photos.get('2'), other)
+})
+
 test('LeadLog 以外の Excel は、データなしとして扱う', async () => {
   const book = await writeExcelFile([{ data: [[{ value: 'A' }]], sheet: 'S' }]).toBlob()
   const pkg = readExcelPackage(await readZip(book))

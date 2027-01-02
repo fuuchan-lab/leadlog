@@ -8,7 +8,7 @@ import { mapLimit } from './mapLimit.ts'
 import { loadLeadPhoto } from './photos.ts'
 import { fitSize, imageSize } from './scan/logo.ts'
 import { PACKAGE_DATA_FILE, photoFileName, serializePackage } from './syncMerge.ts'
-import { createZip, type ZipEntry } from './zip.ts'
+import { canInflate, createZip, type ZipSource } from './zip.ts'
 import type { Lang, TFn } from './i18n/context.ts'
 import type { Exhibition } from './exhibitions.ts'
 import type { SharedSettings } from './settings.ts'
@@ -19,9 +19,21 @@ const PARALLEL = 4
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
+/** 名刺画像（画像 ID → 中身）を取り出す。取り出せないものは入らない */
+async function loadPhotos(leads: Lead[]): Promise<Map<string, Blob>> {
+  const photos = new Map<string, Blob>()
+  const ids = new Set(leads.flatMap((l) => (l.photoId ? [l.photoId] : [])))
+  await mapLimit([...ids], PARALLEL, async (id) => {
+    const blob = await loadLeadPhoto(id)
+    if (blob) photos.set(id, blob)
+  })
+  return photos
+}
+
 /** リードの一覧を Excel ブック (.xlsx) にする。「リード」（以前の集約表と同じ形）と「時間帯別」の2シート */
 export async function buildWorkbook(
   leads: Lead[],
+  cardPhotos: Map<string, Blob>,
   settings: SharedSettings,
   ex: Exhibition | null,
   t: TFn,
@@ -56,12 +68,21 @@ export async function buildWorkbook(
   // 「名刺画像」シート。画像を取り出せたリードだけ、来場日ごとに並べる。失敗しても、書き出し自体は続ける
   let cards: ReturnType<typeof cardsSheet> | null = null
   const cardImages = []
+  // 名刺画像は、小さい仮の画像でブックを作ってから入れ替える（xlsxPatch.ts）。古い端末は入れ替えられないので、そのまま渡す
+  const placeholders = new Map<string, Blob>()
+  const placeholder = (blob: Blob): Blob => {
+    if (!canSwap) return blob
+    const key = `leadlog-card-${placeholders.size}`
+    placeholders.set(key, blob)
+    return new Blob([key])
+  }
+  const canSwap = canInflate()
   try {
     const photos = new Map<string, { blob: Blob; width: number; height: number }>()
     await mapLimit(leads, PARALLEL, async (l) => {
       if (!l.photoId || l.deleted) return
       try {
-        const blob = await loadLeadPhoto(l.photoId)
+        const blob = cardPhotos.get(l.photoId)
         if (blob) photos.set(l.id, { blob, ...(await imageSize(blob)) })
       } catch (e) {
         console.error('[export-card]', e)
@@ -73,7 +94,7 @@ export async function buildWorkbook(
         const p = photos.get(tile.leadId)!
         const { width, height } = fitSize(p.width, p.height, CARD_MAX_WIDTH, CARD_MAX_HEIGHT)
         cardImages.push({
-          content: p.blob,
+          content: placeholder(p.blob),
           contentType: p.blob.type || 'image/jpeg',
           width,
           height,
@@ -109,6 +130,7 @@ export async function buildWorkbook(
   return patchWorkbook(book, {
     filter: { sheetName: t('xlsx.sheetLeads'), headerRow: list.headerRows, lastRow: list.data.length, columnCount: list.columns.length },
     hiddenSheets: [DATA_SHEET_NAME],
+    images: placeholders,
   })
 }
 
@@ -123,26 +145,25 @@ export interface ExportResult {
 }
 
 /**
- * Excel と一緒に、あとで「読み込む」で戻せるように、名刺・バッジの画像とデータ（JSON）も集める。
+ * Excel と一緒に、あとで「読み込む」で戻せるように、名刺・バッジの画像とデータ（JSON）も入れる。
  * 削除・ごみ箱のリードは対象外（leads は既にそれらを除いたもの）
  */
-async function collectPackageFiles(
+function collectPackageFiles(
   leads: Lead[],
+  photos: Map<string, Blob>,
   ex: Exhibition | null,
   workbook: Blob,
   workbookName: string,
-): Promise<{ files: ZipEntry[]; missingPhotos: number }> {
-  const files: ZipEntry[] = [
-    { name: workbookName, data: new Uint8Array(await workbook.arrayBuffer()) },
-    { name: PACKAGE_DATA_FILE, data: new TextEncoder().encode(serializePackage(leads, ex)) },
-  ]
+): { files: ZipSource[]; missingPhotos: number } {
   const ids = leads.flatMap((l) => (l.photoId ? [l.photoId] : []))
-  const photos = await mapLimit(ids, PARALLEL, async (id): Promise<ZipEntry | null> => {
-    const photo = await loadLeadPhoto(id)
-    return photo && { name: photoFileName(id), data: new Uint8Array(await photo.arrayBuffer()) }
-  })
-  const found = photos.filter((p) => p !== null)
-  return { files: [...files, ...found], missingPhotos: ids.length - found.length }
+  return {
+    files: [
+      { name: workbookName, data: workbook },
+      { name: PACKAGE_DATA_FILE, data: new TextEncoder().encode(serializePackage(leads, ex)) },
+      ...[...photos].map(([id, data]) => ({ name: photoFileName(id), data })),
+    ],
+    missingPhotos: ids.filter((id) => !photos.has(id)).length,
+  }
 }
 
 /**
@@ -158,20 +179,21 @@ export async function exportToDrive(
   /** 書き出すフォルダーの名前（省略時は展示会名。削除の前の控えは、毎回別の名前にする） */
   folderNameOverride?: string,
 ): Promise<ExportResult> {
-  const workbook = await buildWorkbook(leads, settings, ex, t, lang)
+  const photos = await loadPhotos(leads)
+  const workbook = await buildWorkbook(leads, photos, settings, ex, t, lang)
   const now = new Date()
   const workbookName = exportFileName(ex?.name ?? '', now)
   const folderName = folderNameOverride ?? exportPackageName(ex?.name ?? '', now)
   const folderId = await ensureFolder()
   const subId = await ensureSubfolder(folderId, folderName)
-  const { files, missingPhotos } = await collectPackageFiles(leads, ex, workbook, workbookName)
+  const { files, missingPhotos } = collectPackageFiles(leads, photos, ex, workbook, workbookName)
   // 前に書き出した画像は送り直さない（画像は撮り直すと別の名前になるので、同じ名前なら中身も同じ）
   const uploaded = new Set((await listFolderFiles(subId)).filter((f) => f.name.startsWith('card-')).map((f) => f.name))
   await mapLimit(files.filter((f) => !uploaded.has(f.name)), PARALLEL, (f) =>
     uploadFile({
       name: f.name,
       mimeType: f.name.endsWith('.json') ? 'application/json' : f.name.endsWith('.jpg') ? 'image/jpeg' : XLSX_MIME,
-      blob: new Blob([f.data.slice()]),
+      blob: f.data instanceof Blob ? f.data : new Blob([f.data as BlobPart]),
       parentId: subId,
     }),
   )
@@ -186,10 +208,11 @@ export async function exportToDevice(
   t: TFn,
   lang: Lang,
 ): Promise<ExportResult> {
-  const workbook = await buildWorkbook(leads, settings, ex, t, lang)
+  const photos = await loadPhotos(leads)
+  const workbook = await buildWorkbook(leads, photos, settings, ex, t, lang)
   const now = new Date()
   const workbookName = exportFileName(ex?.name ?? '', now)
-  const { files, missingPhotos } = await collectPackageFiles(leads, ex, workbook, workbookName)
+  const { files, missingPhotos } = collectPackageFiles(leads, photos, ex, workbook, workbookName)
   const zip = await createZip(files)
   const name = `${exportPackageName(ex?.name ?? '', now)}.zip`
   const url = URL.createObjectURL(zip)

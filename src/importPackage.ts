@@ -12,7 +12,7 @@ import { downloadBlob, downloadText, listFolderFiles } from './drive.ts'
 import type { Exhibition } from './exhibitions.ts'
 import { mergeLead, PACKAGE_DATA_FILE, parseLeadFile, parsePackageExhibition, photoFileName, type RemoteLead } from './syncMerge.ts'
 import { readExcelPackage } from './excelPackage.ts'
-import { readZip, type ZipEntry } from './zip.ts'
+import { openZip, readZip, type ZipEntry } from './zip.ts'
 
 export interface ImportResult {
   /** 新しく取り込んだ・更新したリードの件数 */
@@ -90,19 +90,19 @@ export async function importFromDriveFolder(folderId: string): Promise<ImportRes
  * Excel は、非表示シートのデータと「名刺画像」シートの画像を使う（excelPackage.ts）
  */
 export async function importFromZip(file: Blob): Promise<ImportResult> {
-  const entries = await readZip(file)
-  if (entries.some((e) => e.name === 'xl/workbook.xml')) return importFromExcelEntries(entries)
+  const entries = await openZip(file)
+  if (entries.some((e) => e.name === 'xl/workbook.xml')) return importFromExcelEntries(await readZip(file))
   const dataEntry = entries.find((e) => e.name === PACKAGE_DATA_FILE)
   if (!dataEntry) throw new ImportDataMissingError()
-  const dataText = new TextDecoder().decode(dataEntry.data)
-  const photos = new Map(entries.filter((e) => e.name.startsWith('card-')).map((e) => [e.name, e.data]))
+  const dataText = new TextDecoder().decode(await dataEntry.read())
+  const photos = new Map(entries.filter((e) => e.name.startsWith('card-')).map((e) => [e.name, e]))
   return applyImport(dataText, async (photoId) => {
-    const data = photos.get(photoFileName(photoId))
-    return data ? new Blob([data.slice()], { type: 'image/jpeg' }) : null
+    const data = await photos.get(photoFileName(photoId))?.read()
+    return data ? new Blob([data as BlobPart], { type: 'image/jpeg' }) : null
   })
 }
 
-export async function importFromExcelEntries(entries: ZipEntry[]): Promise<ImportResult> {
+async function importFromExcelEntries(entries: ZipEntry[]): Promise<ImportResult> {
   const { dataText, photos } = readExcelPackage(entries)
   if (!dataText) throw new ImportDataMissingError()
   // 画像はリード ID で結びついている。取り込みの処理は画像 ID で探すので、対応表を作る

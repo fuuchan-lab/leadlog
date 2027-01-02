@@ -10,6 +10,21 @@ export interface ZipEntry {
   data: Uint8Array
 }
 
+/**
+ * ZIP に入れるファイル。Blob（名刺画像・Excel など、もう圧縮してあるもの）は、圧縮し直さず、写しも作らずにそのまま入れる
+ * （名刺が数百枚ある時に、全部をメモリに広げないため）
+ */
+export interface ZipSource {
+  name: string
+  data: Uint8Array | Blob
+}
+
+/** ZIP の中のファイル。中身は read を呼んだ時に取り出す */
+export interface ZipItem {
+  name: string
+  read: () => Promise<Uint8Array>
+}
+
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
   for (let n = 0; n < 256; n++) {
@@ -28,12 +43,12 @@ function crc32(data: Uint8Array): number {
 
 async function deflate(data: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream === 'undefined') return null
-  const stream = new Blob([data.slice()]).stream().pipeThrough(new CompressionStream('deflate-raw'))
+  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream('deflate-raw'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
 async function inflate(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data.slice()]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+  const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
@@ -58,8 +73,17 @@ function dosDateTime(d = new Date()) {
   return { date, time }
 }
 
+/** 圧縮した ZIP を展開できるか（古い端末には無い） */
+export function canInflate(): boolean {
+  try {
+    return !!new DecompressionStream('deflate-raw')
+  } catch {
+    return false
+  }
+}
+
 /** 複数のファイルを1つの ZIP にまとめる */
-export async function createZip(entries: ZipEntry[]): Promise<Blob> {
+export async function createZip(entries: ZipSource[]): Promise<Blob> {
   const encoder = new TextEncoder()
   const { date, time } = dosDateTime()
   const parts: BlobPart[] = []
@@ -70,10 +94,13 @@ export async function createZip(entries: ZipEntry[]): Promise<Blob> {
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.name)
     const extra = unicodePathField(nameBytes)
-    const crc = crc32(entry.data)
-    const compressed = await deflate(entry.data)
+    const { data } = entry
+    const isBlob = data instanceof Blob
+    const size = isBlob ? data.size : data.length
+    const crc = crc32(isBlob ? new Uint8Array(await data.arrayBuffer()) : data)
+    const compressed = isBlob ? null : await deflate(data)
     const method = compressed ? 8 : 0
-    const body = compressed ?? entry.data
+    const bodySize = compressed?.length ?? size
 
     const local = new DataView(new ArrayBuffer(30))
     local.setUint32(0, 0x04034b50, true)
@@ -83,11 +110,11 @@ export async function createZip(entries: ZipEntry[]): Promise<Blob> {
     local.setUint16(10, time, true)
     local.setUint16(12, date, true)
     local.setUint32(14, crc, true)
-    local.setUint32(18, body.length, true)
-    local.setUint32(22, entry.data.length, true)
+    local.setUint32(18, bodySize, true)
+    local.setUint32(22, size, true)
     local.setUint16(26, nameBytes.length, true)
     local.setUint16(28, extra.length, true)
-    parts.push(local.buffer, nameBytes.slice(), extra, body.slice())
+    parts.push(local.buffer, nameBytes.slice(), extra, (compressed ?? data) as BlobPart)
 
     const centralHeader = new DataView(new ArrayBuffer(46))
     centralHeader.setUint32(0, 0x02014b50, true)
@@ -98,14 +125,14 @@ export async function createZip(entries: ZipEntry[]): Promise<Blob> {
     centralHeader.setUint16(12, time, true)
     centralHeader.setUint16(14, date, true)
     centralHeader.setUint32(16, crc, true)
-    centralHeader.setUint32(20, body.length, true)
-    centralHeader.setUint32(24, entry.data.length, true)
+    centralHeader.setUint32(20, bodySize, true)
+    centralHeader.setUint32(24, size, true)
     centralHeader.setUint16(28, nameBytes.length, true)
     centralHeader.setUint16(30, extra.length, true)
     centralHeader.setUint32(42, offset, true)
     central.push(centralHeader.buffer, nameBytes, extra)
 
-    offset += 30 + nameBytes.length + extra.length + body.length
+    offset += 30 + nameBytes.length + extra.length + bodySize
     centralSize += 46 + nameBytes.length + extra.length
   }
 
@@ -119,32 +146,47 @@ export async function createZip(entries: ZipEntry[]): Promise<Blob> {
   return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' })
 }
 
-/** ZIP からファイルを取り出す（末尾の中央ディレクトリを読む。ZIP コメントは付いていない前提） */
-export async function readZip(blob: Blob): Promise<ZipEntry[]> {
-  const buf = new Uint8Array(await blob.arrayBuffer())
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
-  const eocdOffset = buf.length - 22
-  if (eocdOffset < 0 || view.getUint32(eocdOffset, true) !== 0x06054b50) throw new Error('invalid-zip')
-  const count = view.getUint16(eocdOffset + 10, true)
-  let pos = view.getUint32(eocdOffset + 16, true)
+/**
+ * ZIP の中のファイルの一覧を読む（末尾の中央ディレクトリを読む。ZIP コメントは付いていない前提）。
+ * 中身は、要る時に1つずつ取り出す（名刺画像の多い控えを、全部メモリに広げないため）
+ */
+export async function openZip(blob: Blob): Promise<ZipItem[]> {
+  const view = async (start: number, end: number) => new DataView(await blob.slice(start, end).arrayBuffer())
+  if (blob.size < 22) throw new Error('invalid-zip')
+  const eocd = await view(blob.size - 22, blob.size)
+  if (eocd.getUint32(0, true) !== 0x06054b50) throw new Error('invalid-zip')
+  const count = eocd.getUint16(10, true)
+  const centralStart = eocd.getUint32(16, true)
+  const central = await view(centralStart, centralStart + eocd.getUint32(12, true))
   const decoder = new TextDecoder()
-  const entries: ZipEntry[] = []
+  const items: ZipItem[] = []
+  let pos = 0
   for (let i = 0; i < count; i++) {
-    if (view.getUint32(pos, true) !== 0x02014b50) throw new Error('invalid-zip-central')
-    const method = view.getUint16(pos + 10, true)
-    const compSize = view.getUint32(pos + 20, true)
-    const nameLen = view.getUint16(pos + 28, true)
-    const extraLen = view.getUint16(pos + 30, true)
-    const commentLen = view.getUint16(pos + 32, true)
-    const localOffset = view.getUint32(pos + 42, true)
-    const name = decoder.decode(buf.subarray(pos + 46, pos + 46 + nameLen))
+    if (pos + 46 > central.byteLength || central.getUint32(pos, true) !== 0x02014b50) throw new Error('invalid-zip-central')
+    const method = central.getUint16(pos + 10, true)
+    const compSize = central.getUint32(pos + 20, true)
+    const nameLen = central.getUint16(pos + 28, true)
+    const extraLen = central.getUint16(pos + 30, true)
+    const commentLen = central.getUint16(pos + 32, true)
+    const localOffset = central.getUint32(pos + 42, true)
+    const name = decoder.decode(new Uint8Array(central.buffer, pos + 46, nameLen))
     pos += 46 + nameLen + extraLen + commentLen
-
-    const localNameLen = view.getUint16(localOffset + 26, true)
-    const localExtraLen = view.getUint16(localOffset + 28, true)
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen
-    const raw = buf.subarray(dataStart, dataStart + compSize)
-    entries.push({ name, data: method === 0 ? raw.slice() : await inflate(raw) })
+    items.push({
+      name,
+      read: async () => {
+        const local = await view(localOffset, localOffset + 30)
+        const start = localOffset + 30 + local.getUint16(26, true) + local.getUint16(28, true)
+        const raw = new Uint8Array(await blob.slice(start, start + compSize).arrayBuffer())
+        return method === 0 ? raw : inflate(raw)
+      },
+    })
   }
+  return items
+}
+
+/** ZIP からすべてのファイルを取り出す */
+export async function readZip(blob: Blob): Promise<ZipEntry[]> {
+  const entries: ZipEntry[] = []
+  for (const { name, read } of await openZip(blob)) entries.push({ name, data: await read() })
   return entries
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createZip, readZip } from './zip.ts'
+import { createZip, openZip, readZip } from './zip.ts'
 
 test('ZIP に入れたファイルを、名前と中身そのまま取り出せる', async () => {
   const json = new TextEncoder().encode(JSON.stringify({ version: 1, leads: [{ id: 'a' }] }))
@@ -36,4 +36,16 @@ test('日本語のファイル名に UTF-8 フラグ (bit 11) と Unicode Path �
   assert.equal(view.getUint16(central + 8, true) & 0x0800, 0x0800, '中央ディレクトリ')
   assert.equal(view.getUint16(central + 30, true) > 0, true, '拡張フィールドあり')
   assert.deepEqual((await readZip(zip)).map((e) => e.name), [name])
+})
+
+test('Blob は圧縮せずにそのまま入れ、1つずつ取り出せる', async () => {
+  const photo = new Uint8Array(3000).fill(7)
+  const zip = await createZip([
+    { name: 'a.json', data: new TextEncoder().encode('{}') },
+    { name: 'card-1.jpg', data: new Blob([photo]) },
+  ])
+  assert.ok(zip.size > 3000)
+  const items = await openZip(zip)
+  assert.deepEqual(items.map((e) => e.name), ['a.json', 'card-1.jpg'])
+  assert.deepEqual(await items[1].read(), photo)
 })
